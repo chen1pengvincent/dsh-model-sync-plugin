@@ -13,17 +13,22 @@
 
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import vm from 'node:vm'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 
 import { Controller } from '../lib/controller.js'
+import { ProxyWatcher } from '../lib/proxy.js'
 import { getConfig, locate, putProviders, readConfigFile } from '../lib/bili.js'
 import { asarModules } from './asar.mjs'
 
-const DSH_HOME = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+const offline = process.argv.includes('--offline')
+const rehearsalHome = offline ? await mkdtemp(join(tmpdir(), 'dsh-rehearsal-profile-')) : undefined
+const DSH_HOME = rehearsalHome ?? process.env.DSH_HOME ?? join(homedir(), '.dsh')
 const PROFILE = process.env.DSH_PROFILE ?? 'desktop'
 const PROFILE_DIR = join(DSH_HOME, 'profiles', PROFILE)
 const PATCH = join(PROFILE_DIR, 'cordis.patch.yml')
@@ -169,7 +174,7 @@ async function main() {
   // The recorder below can only reach a *copy* of the lane's config, so even a
   // bug that bypasses every seam writes to a temp file instead of the user's.
   const sandbox = await mkdtemp(join(tmpdir(), 'rehearse-bili-'))
-  const realWhere = locate()
+  const realWhere = offline ? undefined : locate()
   const sandboxConfig = join(sandbox, 'billion-context.json')
   ECHO_STATE: {
     if (realWhere === undefined) break ECHO_STATE
@@ -212,6 +217,8 @@ async function main() {
   const controller = new Controller(ctx, {
     dir,
     logger,
+    egress: { dir: sandbox },
+    ...(offline ? {proxyWatcher: new ProxyWatcher({platform: 'linux', env: {}})} : {}),
     // The real lane's config is read, but its writer is replaced by a recorder.
     bili: {
       // `locate` is synchronous in the real module; wrapping it in async here
@@ -302,6 +309,8 @@ async function main() {
 
   const after = createHash('sha256').update(await readFile(PATCH)).digest('hex')
   const afterStat = await stat(PATCH)
+  assert.equal(before, after)
+  if (offline) assert.equal(chosen?.status, 'ok', chosen?.error)
   console.log(`  如果同步，会 PUT ${biliWrites.length} 次，备份 ${backups.length} 次`)
 
   console.log('\n== 6. 真的没写东西吗 ==')
@@ -360,6 +369,7 @@ async function main() {
     console.log(`  空状态渲染: ${empty === undefined ? '未返回' : 'ok'}；真实数据渲染: ${full.length} 字`)
     console.log(`  首行片段: ${full.slice(0, 60).replace(/\s+/g, ' ')}…`)
   } catch (error) {
+    process.exitCode = 1
     console.log(`  ❌ 渲染失败: ${error.message}`)
     console.log('     宿主会把它变成一块空白，先修 client.js 再重启。')
   }
@@ -385,7 +395,7 @@ async function main() {
     console.log(`  网关: enabled=${String(view2.gateway?.enabled)} running=${String(view2.gateway?.running)}`)
     const armed = controller.nextScheduledAt()
     console.log(`  定时检查: ${armed === undefined ? '未启用' : new Date(armed).toLocaleString('zh-CN')}`)
-    console.log(`  开机检查: ${controller.bootTimer === undefined ? '跳过（上次检查还很新）' : '已排期（20 秒后）'}`)
+    console.log('  启动自查仅使用本地配置和缓存。')
     // The panel opens on this verdict, so a boot that cannot produce one is a
     // defect the user would meet as a missing row.
     const verdict = view2.selfCheck
@@ -397,6 +407,7 @@ async function main() {
       for (const row of verdict.warnings.slice(0, 3)) console.log(`    · [${row.area}] ${row.message}`)
     }
   } catch (error) {
+    process.exitCode = 1
     console.log(`  ❌ start() 抛错: ${error.message}`)
     console.log('     插件加载时会走这里，抛错等于面板静默消失。')
   }
@@ -458,9 +469,34 @@ async function main() {
     }
   }
 
-  controller.dispose()
+  await controller.dispose()
+  await rm(sandbox, { recursive: true, force: true })
 
   await rm(dir, { recursive: true, force: true })
 }
 
-await main()
+if (!offline) {
+  await main()
+} else {
+  const service = createServer((req, res) => {
+    if (req.method !== 'GET' || !req.url.split('?')[0].endsWith('/models')) {
+      res.writeHead(404).end()
+      return
+    }
+    res.setHeader('Content-Type', 'application/json')
+    res.end(JSON.stringify({models: [{name: 'models/existing'}, {name: 'models/new-model'}]}))
+  })
+  try {
+    await new Promise((resolve, reject) => service.once('error', reject).listen(0, '127.0.0.1', resolve))
+    await mkdir(PROFILE_DIR, { recursive: true })
+    await writeFile(PATCH, JSON.stringify([{ id: PIAI, config: { providers: {
+      google: {baseURL: `http://127.0.0.1:${service.address().port}`, api: 'google-generative-ai',
+        models: [{id: 'existing'}], apiKeyEnv: 'FIXTURE_KEY'}
+    } } }]))
+    await writeFile(CREDENTIALS, 'refs: { FIXTURE_KEY: fixture-only }')
+    await main()
+  } finally {
+    await new Promise(resolve => service.close(resolve))
+    await rm(rehearsalHome, { recursive: true, force: true })
+  }
+}

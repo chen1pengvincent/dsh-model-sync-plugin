@@ -410,3 +410,12 @@ test('a failed upstream check is shown as incomplete with the supplier name', as
   panel.rerender()
   assert.match(panel.text(), /检查未全部完成.*alpha.*目录检查失败/)
 })
+
+test('the routing switch writes outbound even on a profile without bili', async () => {
+  const panel = await mount({ view: view({ bili: undefined, outbound: {enabled: true} }) })
+  const [toggle] = findAll(panel.tree, node => node.props?.['aria-labelledby'] === 'dsh-ms-proxy-label')
+  assert.equal(toggle.props['aria-checked'], true)
+  await toggle.props.onClick()
+  const write = panel.calls.find(row => row.url.endsWith('/settings'))
+  assert.deepEqual(JSON.parse(write.body), {outbound: {enabled: false}})
+})

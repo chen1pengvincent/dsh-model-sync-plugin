@@ -15,7 +15,7 @@ import net from 'node:net'
 import tls from 'node:tls'
 import { after, before, test } from 'node:test'
 
-import { AbortedError, openStream, parseProxy, request } from '../lib/http.js'
+import { AbortedError, connect, openStream, parseProxy, request } from '../lib/http.js'
 
 /** @type {net.Server} */
 let tunnel
@@ -267,4 +267,48 @@ test('a header value with a line break is refused, not injected', async () => {
     request({ url: 'http://127.0.0.1:9/models', headers: { 'x-a': 'v\r\nx-injected: 1' }, timeoutMs: 300 }),
     /line break/,
   )
+})
+
+
+test('explicit invalid proxy and invalid header name are rejected before a socket opens', async (t) => {
+  let connections = 0
+  const peer = net.createServer(socket => { connections++; socket.end() })
+  await new Promise(resolve => peer.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => peer.close(resolve)))
+  const port = peer.address().port
+  for (const proxy of ['socks5://localhost:1080', {host: 'localhost', port, protocol: 'https:'}]) {
+    await assert.rejects(connect({host: '127.0.0.1', port, secure: false, proxy}), /not usable/)
+  }
+  for (const send of [request, openStream]) {
+    await assert.rejects(send({url: 'http://127.0.0.1:' + port, headers: {'invalid name': 'test'}}),
+      { code: 'ERR_INVALID_HTTP_TOKEN' })
+  }
+  assert.equal(connections, 0)
+})
+
+test('IPv6 uses a bare dial address and a bracketed HTTP authority', async (t) => {
+  const heads = []
+  const peer = net.createServer(socket => socket.once('data', bytes => {
+    heads.push(bytes.toString())
+    socket.end('HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')
+  }))
+  try {
+    await new Promise((resolve, reject) => peer.once('error', reject).listen(0, '::1', resolve))
+  } catch (error) {
+    if (['EADDRNOTAVAIL', 'EAFNOSUPPORT'].includes(error.code)) return t.skip('IPv6 loopback unavailable')
+    throw error
+  }
+  t.after(() => new Promise(resolve => peer.close(resolve)))
+  const authority = '[::1]:' + peer.address().port
+  assert.equal((await request({url: 'http://' + authority})).status, 200)
+  const stream = await openStream({url: 'http://' + authority})
+  try {
+    assert.equal(stream.status, 200)
+    for await (const chunk of stream.chunks) assert.fail('unexpected body, ' + chunk.length + ' bytes')
+  } finally { stream.close() }
+  assert.equal(heads.length, 2)
+  assert.ok(heads.every(head => head.includes('host: ' + authority + '\r\n')))
+  const socket = await connect({host: '::1', port: 8443, secure: false, proxy: '127.0.0.1:' + tunnelPort})
+  socket.destroy()
+  assert.match(connectLines.at(-1), /^CONNECT \[::1\]:8443 HTTP\/1\.1/)
 })

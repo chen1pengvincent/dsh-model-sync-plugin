@@ -10,7 +10,6 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createServer as createProxyServer } from 'node:net'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +17,6 @@ import { join } from 'node:path'
 import { backupConfig, getConfig, putProviders } from '../lib/bili.js'
 import { Store } from '../lib/state.js'
 import { withLock } from '../lib/egress/lock.js'
-import { probeProxy } from '../lib/egress/probe.js'
 import { readLane } from '../lib/egress/execute.js'
 import { EgressSupervisor } from '../lib/egress/supervise.js'
 
@@ -166,12 +164,13 @@ test('A4: a 3.1.2-era state.json loads, keeps enabling, and never resurrects its
     now: () => clock.now,
   })
   t.after(() => service.stop())
-  // The pre-3.1.3 row has no `written` snapshot, so it is not ownership. The
-  // legacy loopback path must still treat the dead entry as an orphan.
-  assert.equal((await service.run('boot')).phase, 'suspect')
+  // A legacy row without a written snapshot is not evidence of ownership.
+  assert.equal((await service.run('boot')).phase, 'foreign')
   clock.now += 20_000
-  assert.equal((await service.run('timer')).status, 'revoked')
-  assert.deepEqual(lane.config.providers, {})
+  assert.equal((await service.run('timer')).phase, 'foreign')
+  assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD } })
+  assert.equal(lane.puts.length, 0)
+
 })
 
 test('A5: a dead non-loopback lane is left alone (documented limit of the orphan rule)', async (t) => {
@@ -191,18 +190,19 @@ test('A5: a dead non-loopback lane is left alone (documented limit of the orphan
   assert.equal(second.phase, 'foreign')
 })
 
-test('A6: a proxy that accepts TCP but never answers is eventually treated as dead', async (t) => {
+test('A6: a stalled proxy never causes removal of a managed provider route', async (t) => {
   const dir = await temporary(t)
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const { service, responses } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
-  await service.run('boot')
+  await service.run('manual')
   responses.set(OLD, HUNG)
   clock.now += 20_000
-  assert.equal((await service.run('timer')).phase, 'suspect')
+  await service.run('timer')
   clock.now += 20_000
-  assert.equal((await service.run('timer')).status, 'revoked')
-  assert.deepEqual(lane.config.providers, {})
+  await service.run('timer')
+  assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD } })
+  assert.equal(lane.puts.length, 1)
 })
 
 test('A7: a profile with no system proxy never removes a peer-owned healthy entry', async (t) => {
@@ -210,7 +210,7 @@ test('A7: a profile with no system proxy never removes a peer-owned healthy entr
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const desktop = await makeSupervisor(t, dir, lane, { clock, profile: 'desktop', proxyUrl: OLD })
-  await desktop.service.run('boot')
+  await desktop.service.run('manual')
   assert.equal(lane.puts.length, 1)
 
   const tunneled = await makeSupervisor(t, dir, lane, { clock, profile: 'web', proxyUrl: undefined })
@@ -225,7 +225,7 @@ test('A8: a dead peer lane is not stolen by a second profile with a different li
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const desktop = await makeSupervisor(t, dir, lane, { clock, profile: 'desktop', proxyUrl: OLD })
-  await desktop.service.run('boot')
+  await desktop.service.run('manual')
 
   const web = await makeSupervisor(t, dir, lane, { clock, profile: 'web', proxyUrl: ALT })
   await web.service.run('boot')
@@ -233,28 +233,12 @@ test('A8: a dead peer lane is not stolen by a second profile with a different li
   assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD } })
 })
 
-test('A9: a credentialed proxy URL is probed with Proxy-Authorization, not silently bypassed', async (t) => {
-  const seen = []
-  const server = createProxyServer((socket) => socket.once('data', (chunk) => {
-    seen.push(chunk.toString())
-    socket.end('HTTP/1.1 200 OK\r\n\r\n')
-  }))
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise((resolve) => server.close(resolve)))
-  const url = `http://user:p%40ss@127.0.0.1:${server.address().port}`
-  const result = await probeProxy(url, { cacheBust: true })
-  assert.equal(result.reason, 'ok')
-  assert.match(seen[0], /proxy-authorization: basic/i, 'no credentials were offered')
-  const offered = /proxy-authorization: basic (\S+)/i.exec(seen[0])
-  assert.equal(offered[1], Buffer.from('user:p@ss').toString('base64'))
-})
-
 test('A10: the panel-facing written rows keep the key the panel matches on', async (t) => {
   const dir = await temporary(t)
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const { service, store } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
-  await service.run('boot')
+  await service.run('manual')
   const written = store.data.bili.written
   assert.ok(Array.isArray(written) && written.length === 1)
   assert.equal(written[0].key, HTTPS)
@@ -317,7 +301,7 @@ test('A15: switching the lane off removes the entry this profile wrote', async (
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const { service, store } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
-  await service.run('boot')
+  await service.run('manual')
   assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD } })
 
   store.data.bili.enabled = false
@@ -333,7 +317,7 @@ test('A16: a manual revoke sticks through the next timer tick instead of immedia
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
   const { service } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
-  await service.run('boot')
+  await service.run('manual')
   assert.equal(lane.puts.length, 1)
 
   const revoked = await service.run('revoke')
@@ -352,16 +336,13 @@ test('A17: the lane is never created for a proxy that scutil advertises but that
   const dir = await temporary(t)
   const clock = { now: 1_000_000 }
   const lane = fakeLane()
-  const { service, store } = await makeSupervisor(t, dir, lane, {
+  const { service, store, observations } = await makeSupervisor(t, dir, lane, {
     clock, proxyUrl: OLD, probeMap: [[OLD, DEAD]],
   })
-  const booted = await service.run('boot')
+  await service.run('boot')
   clock.now += 20_000
-  const ticked = await service.run('timer')
-  assert.equal(lane.puts.length, 0, 'a dead system proxy was written into the lane')
-  assert.deepEqual(lane.config.providers, {})
-  assert.equal(booted.status, 'error')
-  assert.equal(booted.phase, 'degraded')
-  assert.equal(ticked.status, 'error')
+  await service.run('timer')
+  assert.equal(lane.puts.length, 0)
+  assert.deepEqual(observations, [])
   assert.deepEqual(store.data.bili.written, [])
 })

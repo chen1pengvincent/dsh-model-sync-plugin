@@ -4,19 +4,17 @@ import { createServer as createProxy } from 'node:net'
 import { createServer as createHttpServer } from 'node:http'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { syncBuiltinESMExports } from 'node:module'
+import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
 import { backupConfig, getConfig, putProviders } from '../lib/bili.js'
 import { parseScutilProxy } from '../lib/proxy.js'
 import { parseProxy } from '../lib/http.js'
 import { Store } from '../lib/state.js'
-import { gatewayExit } from '../lib/egress/gateway.js'
 import { withLock } from '../lib/egress/lock.js'
-import { probeForeignProxy, probeProxy, proxyDisplay } from '../lib/egress/probe.js'
-import { decide } from '../lib/egress/decide.js'
 import { EgressSupervisor } from '../lib/egress/supervise.js'
 
 const GOOGLE = 'generativelanguage.googleapis.com'
@@ -86,181 +84,50 @@ async function supervisorFixture(t, lane = laneFixture()) {
   return { lane, time, profile, journal }
 }
 
-test('CONNECT classifies actual replies and never dials the target for an unsupported proxy', async (t) => {
-  let status = 200
-  const seen = []
-  const server = createProxy((socket) => socket.once('data', (chunk) => {
-    seen.push(chunk.toString())
-    if (status !== undefined) socket.write(`HTTP/1.1 ${status} test\r\n`)
-    if (status !== undefined) socket.write('X-Test: yes\r\n\r\n')
-  }))
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  t.after(() => new Promise((resolve) => server.close(resolve)))
-  const port = server.address().port
-  const url = `http://127.0.0.1:${port}`
-  assert.equal((await probeProxy(url)).reason, 'ok')
-  assert.match(seen[0], /^CONNECT generativelanguage\.googleapis\.com:443 HTTP\/1\.1/)
-  status = 407
-  assert.equal((await probeProxy(url)).reason, 'ok')
-  assert.equal((await probeProxy(url, { cacheBust: true })).reason, 'auth')
-  status = 502
-  assert.equal((await probeProxy(url, { cacheBust: true })).reason, 'blocked')
-  status = undefined
-  assert.equal((await probeProxy(url, { cacheBust: true, timeoutMs: 30 })).reason, 'timeout')
-
-  let targetConnections = 0
-  server.on('connection', () => { targetConnections += 1 })
-  for (const invalid of [`socks5://127.0.0.1:${port}`, 'http://[bad']) {
-    const invalidProbe = await probeProxy(invalid, { targetHost: '127.0.0.1', targetPort: port, cacheBust: true })
-    assert.equal(invalidProbe.reason, 'invalid')
-  }
-  assert.equal(targetConnections, 0)
-})
-
 test('system IPv6 literals produce a usable proxy authority', () => {
   const url = parseScutilProxy('HTTPSEnable : 1\nHTTPSProxy : ::1\nHTTPSPort : 7897')
   assert.equal(url, 'http://[::1]:7897')
   assert.equal(parseProxy(url).host, '::1')
 })
 
-test('unowned stale HTTPS and MITM declarations heal even without a current system proxy', async (t) => {
-  const lane = laneFixture({ [HTTPS]: { proxy: `${OLD}/` }, [MITM]: { proxy: OLD },
-    [OTHER]: { models: { custom: true }, proxy: OLD } })
-  const { profile, journal, time } = await supervisorFixture(t, lane)
-  const { service, responses, observations } = await profile('desktop', { url: undefined })
-  responses.set(OLD, DEAD)
-  responses.set(`${OLD}/`, DEAD)
-  assert.equal((await service.run('boot')).phase, 'suspect')
-  assert.equal((await journal()).failures[HTTPS].since, time.now)
-  time.now += 5_000
-  assert.equal((await service.run('timer')).phase, 'suspect')
-  assert.equal(lane.puts.length, 0)
-  time.now += 6_000
-  assert.equal((await service.run('timer')).status, 'revoked')
-  assert.deepEqual(lane.config.providers, { [OTHER]: { models: { custom: true }, proxy: OLD } })
-  assert.deepEqual(lane.backups[0].providers[MITM], { proxy: OLD })
-  assert.equal(lane.config.compress.keep, true)
-  assert.equal(observations.length, 6)
+test('background reconciliation preserves unowned declarations and never contacts a target', async (t) => {
+  const original = { [HTTPS]: { proxy: OLD }, [MITM]: { proxy: OLD }, [OTHER]: { proxy: NEW } }
+  const { profile } = await supervisorFixture(t, laneFixture(original))
+  const { service, observations } = await profile('desktop', { url: undefined,
+    foreignProbe: async () => assert.fail('foreign proxy contacted') })
+  await service.run('boot')
+  await service.run('timer')
+  assert.deepEqual(service.bili.config.providers, original)
+  assert.deepEqual(observations, [])
+  assert.equal(service.bili.puts.length, 0)
 })
 
-test('managed lane degrades after spaced failures and recovers on the next healthy tick', async (t) => {
-  const { lane, profile, time } = await supervisorFixture(t)
-  lane.config.upstreamProxy = 'http://fallback.example:8080'
-  lane.config.upstreamProxyMode = 'manual'
-  const { service, responses } = await profile('desktop')
-  const initial = await service.run('boot')
-  assert.equal(initial.status, 'applied')
-  assert.equal(initial.fallback, 'lane')
-  assert.ok(await readFile(initial.snapshot, 'utf8'))
-  responses.set(OLD, DEAD)
-  time.now += 20_000
-  assert.equal((await service.run('timer')).phase, 'suspect')
-  time.now += 20_000
-  const down = await service.run('timer')
-  assert.equal(down.status, 'revoked')
-  assert.equal(down.fallback, 'global-proxy')
-  assert.equal(lane.config.providers[HTTPS], undefined)
-  responses.set(OLD, ALIVE)
-  time.now += 20_000
-  assert.equal((await service.run('timer')).status, 'applied')
+test('missing system proxy or failed connectivity never withdraws an owned declaration', async (t) => {
+  const { lane, profile } = await supervisorFixture(t)
+  const { service, proxy, observations } = await profile('desktop')
+  await service.run('manual')
   assert.deepEqual(lane.config.providers[HTTPS], { proxy: OLD })
-})
-
-test('a different healthy system port never condemns a foreign current entry', async (t) => {
-  const lane = laneFixture({ [HTTPS]: { proxy: OLD }, [MITM]: { proxy: OLD, models: { pinned: true } } })
-  const { profile, time } = await supervisorFixture(t, lane)
-  const { service, responses } = await profile('desktop', { url: NEW })
-  assert.equal((await service.run('boot')).phase, 'foreign')
-  assert.equal(lane.puts.length, 0)
-  responses.set(OLD, DEAD)
+  proxy.url = undefined
   await service.run('timer')
-  time.now += 20_000
-  await service.run('timer')
-  assert.deepEqual(lane.config.providers[HTTPS], { proxy: NEW })
-  assert.deepEqual(lane.config.providers[MITM], { proxy: OLD, models: { pinned: true } })
+  assert.deepEqual(lane.config.providers[HTTPS], { proxy: OLD })
+  assert.deepEqual(observations, [])
 })
 
-test('foreign diagnostic warnings are read-only and scoped to configured hosts', () => {
-  const proxy = 'https://proxy.example:8443'
-  const providers = {
-    [HTTPS]: { proxy, models: { keep: true } },
-    [MITM]: { proxy: OLD },
-    'https://api.openai.com': { proxy },
-  }
-  const input = {
-    now: 1_000_000, profile: 'desktop', hosts: [GOOGLE], enabled: true,
-    lane: { entries: {}, claims: {}, failures: {}, suppressed: {} },
-    providers, managedHosts: [GOOGLE, 'api.openai.com'], useLegacy: true, probes: new Map(),
-    diagnostics: new Map(Object.keys(providers).map((key) => [key, DEAD])),
-  }
-  const plan = decide(input)
-  assert.deepEqual(plan.warnings, [{ key: HTTPS, host: GOOGLE, proxy, reason: 'refused' }])
-  assert.deepEqual(plan.changes, [])
-  assert.deepEqual(plan.entries, input.lane.entries)
-  assert.deepEqual(decide({ ...input, diagnostics: new Map([[HTTPS, ALIVE]]) }).warnings, [])
-  assert.deepEqual(decide({ ...input, enabled: false }).warnings, [])
-  assert.deepEqual(decide({ ...input, manualRevoke: true }).warnings, [])
-})
-
-test('foreign warning persists without credentials, clears on recovery or removal, and makes no PUT', async (t) => {
-  const proxy = 'http://fixture-user:fixture-password@proxy.example:7897'
-  const outside = 'http://proxy-outside.example:7897'
-  const lane = laneFixture({ [HTTPS]: { proxy, models: { keep: true } }, 'https://api.openai.com': { proxy: outside } })
-  const original = structuredClone(lane.config.providers)
-  const { profile } = await supervisorFixture(t, lane)
-  const calls = []
-  let result = { ok: false, reachable: false, reason: 'error' }
-  const { service, store } = await profile('desktop', {
-    url: undefined,
-    foreignProbe: async (url, options) => { calls.push({ url, options }); return result },
-  })
-  const observed = await service.run('boot')
-  assert.equal(observed.status, 'no-proxy')
-  assert.match(observed.warning, /未改动.*proxy\.example:7897.*代理连接异常/)
-  assert.doesNotMatch(observed.warning, /fixture-user|fixture-password/)
-  assert.equal(JSON.parse(await readFile(store.file, 'utf8')).bili.warning, observed.warning)
-  assert.deepEqual(calls, [{ url: proxy, options: { cacheBust: true, targetHost: GOOGLE } }])
-  assert.deepEqual(lane.config.providers, original)
+test('an explicitly configured foreign proxy is left to its owner without diagnostic traffic', async (t) => {
+  const foreign = { proxy: 'https://fixture:password@example.invalid:8443', models: { keep: true } }
+  const { lane, profile } = await supervisorFixture(t, laneFixture({ [HTTPS]: foreign }))
+  const { service, store } = await profile('desktop', { url: NEW, foreignProbe: async () => assert.fail('foreign proxy contacted') })
+  assert.equal((await service.run('manual')).phase, 'foreign')
+  assert.equal((await service.run('timer')).phase, 'foreign')
+  assert.deepEqual(lane.config.providers, { [HTTPS]: foreign })
   assert.equal(lane.puts.length, 0)
-
-  result = AUTH
-  assert.equal((await service.run('timer')).warning, undefined)
-  assert.equal(JSON.parse(await readFile(store.file, 'utf8')).bili.warning, undefined)
-  result = DEAD
-  assert.ok((await service.run('timer')).warning)
-  delete lane.config.providers[HTTPS]
-  assert.equal((await service.run('timer')).warning, undefined)
-  assert.equal(lane.puts.length, 0)
-})
-
-test('foreign CONNECT uses the actual upstream target and never transmits the configured password', async (t) => {
-  let received = ''
-  const server = createProxy((socket) => socket.once('data', (chunk) => {
-    received = chunk.toString()
-    socket.end('HTTP/1.1 407 Authentication required\r\n\r\n')
-  }))
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const port = server.address().port
-  const proxy = `http://fixture:fixture-password@127.0.0.1:${port}`
-  try {
-    const actual = await probeForeignProxy(proxy, { targetHost: 'api.openai.com' })
-    assert.equal(actual.reason, 'auth')
-    assert.equal(actual.reachable, true)
-    assert.match(received, /^CONNECT api\.openai\.com:443 HTTP\/1\.1/)
-    assert.doesNotMatch(received, /Proxy-Authorization|fixture/)
-    assert.equal(proxyDisplay(proxy), `http://127.0.0.1:${port}`)
-  } finally {
-    await new Promise((resolve) => server.close(resolve))
-  }
-  const https = `https://127.0.0.1:${port}`
-  assert.equal((await probeForeignProxy(https, { targetHost: 'api.openai.com' })).reason, 'refused')
-  assert.equal((await probeProxy(https)).reason, 'invalid', 'the existing write gate is still HTTP-only')
+  assert.doesNotMatch(await readFile(store.file, 'utf8'), /fixture:password/)
 })
 
 test('407, 502 and externally changed entries remain in place', async (t) => {
   const { lane, profile, time } = await supervisorFixture(t)
   const { service, responses } = await profile('desktop')
-  await service.run('boot')
+  await service.run('manual')
   for (const result of [DEAD, AUTH, DEAD, BLOCKED, DEAD]) {
     responses.set(OLD, result)
     time.now += 20_000
@@ -275,7 +142,7 @@ test('407, 502 and externally changed entries remain in place', async (t) => {
   assert.deepEqual(lane.config.providers[HTTPS].models, { pinned: true })
 })
 
-test('migration restores a reachable previous entry and removes only a dead proxy field', async (t) => {
+test('migration restores the original declarations exactly, regardless of their reachability', async (t) => {
   const openai = 'https://api.openai.com'
   const lane = laneFixture({ [HTTPS]: { proxy: NEW }, [MITM]: { proxy: NEW }, [openai]: { proxy: NEW } })
   const { profile } = await supervisorFixture(t, lane)
@@ -288,14 +155,14 @@ test('migration restores a reachable previous entry and removes only a dead prox
   responses.set(OLD, AUTH)
   responses.set('http://127.0.0.1:8', { ok: false, reachable: true, reason: 'error' })
   assert.equal((await service.run('revoke')).status, 'revoked')
-  assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD }, [MITM]: { models: { keep: true } } })
+  assert.deepEqual(lane.config.providers, { [HTTPS]: { proxy: OLD }, [MITM]: { proxy: 'http://127.0.0.1:7', models: { keep: true } }, [openai]: { proxy: 'http://127.0.0.1:8' } })
 })
 
 test('desktop and web serialize writes, transfer claims on disable and respect manual revoke', async (t) => {
   const { lane, profile, time } = await supervisorFixture(t)
   const desktop = await profile('desktop')
   const web = await profile('web')
-  await Promise.all([desktop.service.run('boot'), web.service.run('boot')])
+  await Promise.all([desktop.service.run('manual'), web.service.run('manual')])
   assert.equal(lane.puts.length, 1)
   const [owner, peer] = desktop.store.data.bili.written.length ? [desktop, web] : [web, desktop]
   owner.store.data.bili.enabled = false
@@ -315,7 +182,7 @@ test('desktop and web serialize writes, transfer claims on disable and respect m
 test('an explicit revoke still reports revoked when the switch is already off', async (t) => {
   const { lane, profile } = await supervisorFixture(t)
   const { service, store } = await profile('desktop')
-  await service.run('boot')
+  await service.run('manual')
   store.data.bili.enabled = false
   const revoked = await service.run('revoke')
   assert.equal(revoked.status, 'revoked')
@@ -333,13 +200,13 @@ test('paused background performs no lane operations while manual sync stays gate
   await service.run('timer')
   assert.equal(observations.length, 0)
   assert.equal(lane.puts.length, 0)
-  assert.equal((await service.run('manual')).phase, 'degraded')
+  assert.equal((await service.run('manual')).phase, 'foreign')
   assert.equal(lane.puts.length, 0)
 })
 
 test('backup failure, a 409, and a same-key external edit never overwrite providers', async (t) => {
   const lane = laneFixture({ [OTHER]: { models: { v1: true } } })
-  const { profile, journal } = await supervisorFixture(t, lane)
+  const { profile, journal, time } = await supervisorFixture(t, lane)
   const { service } = await profile('desktop')
   const backup = lane.backup
   lane.backup = async () => { throw new Error('backup unavailable') }
@@ -413,15 +280,6 @@ test('whole-table readback detects a change to an unrelated value after PUT', as
   assert.equal(lane.puts.length, 1)
 })
 
-test('gateway drops refused exits and retains authentication, target blocking, and explicit unsupported proxies', async () => {
-  const proxy = { available: true, url: OLD }
-  assert.equal((await gatewayExit(proxy, async () => DEAD, true)).available, false)
-  for (const outcome of [ALIVE, AUTH, BLOCKED, { reason: 'invalid', reachable: false }]) {
-    assert.equal((await gatewayExit(proxy, async () => outcome, true)).url, OLD)
-  }
-  assert.equal(await gatewayExit(proxy, async () => assert.fail('paused'), false), proxy)
-})
-
 test('real child-process lock ownership survives contention and a dead process can be reaped', async (t) => {
   const dir = await temporary(t)
   const lock = join(dir, 'egress.lock')
@@ -476,20 +334,16 @@ test('real loopback HTTP contract, boot lifecycle, and restored port without tou
   const origin = `http://127.0.0.1:${server.address().port}`
   const lane = { locate: () => ({ origin }), getConfig, putProviders, backup: backupConfig }
   const { profile, time } = await supervisorFixture(t, lane)
-  const desktop = await profile('desktop', { url: proxyUrl, probe: probeProxy })
+  const desktop = await profile('desktop', { url: proxyUrl })
   await desktop.service.run('boot')
+  assert.equal(sent.length, 0)
+  await desktop.service.run('manual')
   assert.deepEqual(sent[0], { providers: { [HTTPS]: { proxy: proxyUrl } } })
   await new Promise((resolve) => proxyServer.close(resolve))
   time.now += 20_000
-  await desktop.service.run('timer')
-  time.now += 20_000
-  assert.equal((await desktop.service.run('timer')).fallback, 'direct')
-  assert.deepEqual(actualProviders, {})
-
-  await new Promise((resolve) => proxyServer.listen(port, '127.0.0.1', resolve))
-  time.now += 20_000
-  await desktop.service.run('timer')
+  assert.equal((await desktop.service.run('timer')).fallback, 'lane')
   assert.deepEqual(actualProviders, { [HTTPS]: { proxy: proxyUrl } })
+  assert.equal(sent.length, 1)
   await desktop.service.stop()
   assert.equal((await desktop.service.run('timer')).status, 'disposed')
 })
@@ -500,8 +354,10 @@ test('foreground waits behind reconciliation and periodic ticks skip overlapping
   let reached
   const observing = new Promise((resolve) => { reached = resolve })
   const pending = new Promise((resolve) => { release = resolve })
-  const { service } = await profile('desktop', { probe: async () => { reached(); await pending; return ALIVE } })
-  const boot = service.run('boot')
+  const { service } = await profile('desktop')
+  const read = lane.getConfig.bind(lane)
+  lane.getConfig = async () => { reached(); await pending; return read() }
+  const boot = service.run('manual')
   await observing
   assert.equal((await service.run('timer')).status, 'busy')
   const manual = service.run('revoke')
@@ -622,4 +478,296 @@ test('an authoritative shared ledger releases unchanged keys despite a neighbour
   assert.equal((await service.run('timer')).status, 'disabled')
   assert.equal(lane.config.providers[key], undefined)
   assert.deepEqual(lane.config.providers[HTTPS], { proxy: OLD, note: 'user edit' })
+})
+
+async function requestFixture(t, initial = {}) {
+  const lane = laneFixture(initial)
+  const where = { ...lane.locate(), lane: 'dsh', source: 'instance', instanceId: 'instance', pid: process.pid }
+  lane.locate = () => where
+  lane.getHealth = async () => ({ ok: true, version: '0.1.218', watchdog: { parentPid: process.pid }, pid: process.pid, instanceId: where.instanceId })
+  lane.reloads = 0
+  lane.reload = async () => { lane.reloads++; return true }
+  const { profile, journal, time } = await supervisorFixture(t, lane)
+  const { service, store } = await profile('desktop')
+  const upstream = HTTPS + '/v1beta/models/model:streamGenerateContent'
+  const prepare = (decision = { kind: 'proxy', url: OLD }, url = upstream) =>
+    service.beforeBili(url, where.origin, decision)
+  return { lane, where, service, prepare, store, journal, upstream, profile, time }
+}
+
+test('actual generation aligns the verified lane exactly once and preserves explicit bypass', async t => {
+  const { lane, service, prepare } = await requestFixture(t)
+  await service.run('boot')
+  assert.equal(lane.puts.length, 0)
+  assert.equal(await prepare(), true)
+  assert.equal(lane.puts.length, 1)
+  assert.equal(lane.reloads, 0, 'a provider PUT already retires proxy pools')
+  assert.equal(await prepare(), true)
+  assert.equal(lane.reloads, 1)
+  assert.equal(await prepare({ kind: 'direct', reason: 'no-proxy' }), true)
+  assert.equal(lane.config.providers[HTTPS].proxy, '')
+  await service.run('timer')
+  assert.equal(lane.config.providers[HTTPS].proxy, '')
+  assert.equal(await prepare({ kind: 'direct', reason: 'no-proxy' }), true)
+  assert.equal(lane.puts.length, 2)
+  assert.equal(lane.reloads, 1)
+  await assert.rejects(prepare({ kind: 'blocked' }), /代理不可用/)
+  await assert.rejects(prepare({ kind: 'proxy', url: 'socks5://localhost' }), /代理不可用/)
+  assert.equal(lane.config.providers[HTTPS].proxy, '')
+  assert.equal(await prepare(), true)
+  lane.reload = async () => false
+  await assert.rejects(prepare(), /刷新未经确认/)
+  assert.equal(lane.config.providers[HTTPS].proxy, OLD)
+})
+
+test('a foreign exact route, longer prefix or bound alias is delegated without mutation', async t => {
+  for (const extra of [
+    { [HTTPS]: { proxy: NEW } },
+    { [HTTPS + '/v1beta/']: { models: {} } },
+    { alias: { bind: HTTPS + '/v1beta', proxy: NEW } },
+    { [HTTPS + '/v1beta']: { bind: OTHER, proxy: NEW } },
+  ]) {
+    const { prepare, lane } = await requestFixture(t, extra)
+    assert.equal(await prepare(), undefined)
+    assert.equal(lane.reloads, 0)
+    assert.equal(lane.puts.length, 0)
+    assert.deepEqual(lane.config.providers, extra)
+  }
+})
+
+test('a new third-party model origin with a custom port is managed and revoked on demand', async t => {
+  const { prepare, service, lane } = await requestFixture(t)
+  const origin = 'https://model.example.invalid:9443'
+  const target = origin + '/v1/responses'
+  assert.equal(await prepare({ kind: 'proxy', url: OLD }, target), true)
+  assert.deepEqual(lane.config.providers[origin], { proxy: OLD })
+  await service.run('timer')
+  assert.equal(await prepare({ kind: 'proxy', url: NEW }, target), true)
+  assert.deepEqual(lane.config.providers[origin], { proxy: NEW })
+  assert.equal(lane.puts.length, 2)
+  await service.run('revoke')
+  assert.equal(lane.config.providers[origin], undefined)
+  assert.equal(await prepare({ kind: 'proxy', url: OLD }, target), undefined)
+  await service.run('settings')
+  assert.equal(await prepare({ kind: 'direct' }, target), true)
+  assert.deepEqual(lane.config.providers[origin], { proxy: '' })
+  service.store.data.bili.enabled = false
+  assert.equal(await prepare({ kind: 'proxy', url: OLD }, target), undefined)
+  await service.run('settings')
+  assert.equal(lane.config.providers[origin], undefined)
+})
+
+test('a simulated middleware holds its old stream and opens the next request on the selected exit', async t => {
+  const { prepare, lane } = await requestFixture(t)
+  let selected = 'HK', pooled, requests = 0
+  lane.reload = async () => { pooled = undefined; return true }
+  const open = () => {
+    requests++
+    const exit = pooled ??= selected
+    return { lastChunk: () => exit }
+  }
+  assert.equal(await prepare(), true)
+  const stream = open()
+  selected = 'SG'
+  assert.equal(open().lastChunk(), 'HK')
+  assert.equal(await prepare(), true)
+  assert.equal(open().lastChunk(), 'SG')
+  assert.equal(stream.lastChunk(), 'HK')
+  assert.equal(requests, 3)
+})
+
+test('changed instance, unconfirmed write, and external mutation during reload stop managed generation', async t => {
+  const { lane, prepare, where } = await requestFixture(t)
+  assert.equal(await prepare(), true)
+  lane.reload = async () => { lane.config.providers[HTTPS] = { proxy: NEW }; return true }
+  await assert.rejects(prepare(), /刷新期间改变/)
+  assert.equal(await prepare(),undefined, 'external edits are never reverted')
+  lane.config.providers[HTTPS] = {proxy:OLD}
+  lane.getHealth = async () => ({ ok: true, pid: process.pid, version: '0.1.218', watchdog: { parentPid: process.pid }, instanceId: 'other' })
+  await assert.rejects(prepare(), /实例已改变/)
+  lane.getHealth = async () => ({ ok: true, pid: process.pid, version: '0.1.218', watchdog: { parentPid: process.pid }, instanceId: where.instanceId })
+  lane.putProviders = async () => { throw new Error('unknown PUT result') }
+  await assert.rejects(prepare({kind:'proxy', url:NEW}), /写入未经回读确认/)
+  assert.equal(lane.config.providers[HTTPS].proxy,OLD)
+})
+
+test('uninstall hands declarations to an active peer and the final unload restores only owned rows', async t => {
+  const initial = { [OTHER]: { proxy: NEW } }
+  const { lane, profile, journal } = await supervisorFixture(t, laneFixture(initial))
+  const desktop = await profile('desktop'), web = await profile('web')
+  await desktop.service.run('manual')
+  await web.service.run('manual')
+  await desktop.service.stop()
+  assert.equal((await journal()).entries[HTTPS].owner, 'web')
+  assert.equal(lane.puts.length, 1)
+  await web.service.stop()
+  assert.deepEqual(lane.config.providers, initial)
+  assert.equal(lane.puts.length, 2)
+})
+
+test('an unrelated spawning environment is delegated and a restarted native instance needs new proof', async t => {
+  const { prepare, service, lane, where } = await requestFixture(t)
+  const parent = process.ppid
+  lane.getHealth = async () => ({ ok: true, pid: where.pid, instanceId: where.instanceId,
+    version: '0.1.218', watchdog: { parentPid: parent } })
+  assert.equal(await prepare(), undefined)
+  assert.equal(lane.puts.length, 0)
+  lane.getHealth = async () => ({ ok: true, pid: where.pid, instanceId: where.instanceId,
+    version: '0.1.218', watchdog: { parentPid: process.pid } })
+  assert.equal(await prepare(), true)
+  const ledger = JSON.parse(await readFile(service.file, 'utf8'))
+  const row = ledger.lanes['lane:' + where.configPath]
+  assert.equal(row.native.id, where.instanceId)
+  row.native.parent = parent
+  await writeFile(service.file, JSON.stringify(ledger))
+  lane.getHealth = async () => ({ ok: true, pid: where.pid, instanceId: where.instanceId,
+    version: '0.1.218', watchdog: { parentPid: parent } })
+  assert.equal(await prepare(), true, 'a second profile can rely on the same instance proof')
+  where.instanceId = 'new-process'
+  assert.equal(await prepare(), undefined)
+})
+
+test('offline unload and expired leases restore only plugin-owned records on the next live reconciliation', async t => {
+  const { lane, time, profile, journal } = await supervisorFixture(t)
+  const desktop = await profile('desktop'), peer = await profile('web', { url: undefined })
+  await desktop.service.run('manual')
+  const get = lane.getConfig.bind(lane)
+  lane.getConfig = async () => { throw new Error('offline') }
+  await desktop.service.stop()
+  assert.deepEqual((await journal()).departed, ['desktop'])
+  lane.getConfig = get
+  await peer.service.run('timer')
+  assert.deepEqual(lane.config.providers, {})
+
+  const fresh = await profile('desktop')
+  await fresh.service.run('manual')
+  const ledger = JSON.parse(await readFile(fresh.service.file, 'utf8'))
+  const record = ledger.lanes['lane:/fake/bili.json']
+  record.claims.desktop.pid = 2147483647
+  await writeFile(fresh.service.file, JSON.stringify(ledger))
+  await peer.service.run('timer')
+  assert.equal(lane.config.providers[HTTPS].proxy, OLD)
+  time.now += 61000
+  await peer.service.run('timer')
+  assert.deepEqual(lane.config.providers, {})
+})
+
+test('a first generation whose PUT reply is lost can be released without any prior timer tick', async t => {
+  const { lane, prepare, service, journal } = await requestFixture(t)
+  const put = lane.putProviders.bind(lane)
+  let duringPut
+  lane.putProviders = async (...args) => {
+    duringPut = await journal()
+    await put(...args)
+    throw new Error('reply lost after applying')
+  }
+  await assert.rejects(prepare(), /写入未经回读确认/)
+  assert.equal(lane.config.providers[HTTPS].proxy, OLD)
+  lane.putProviders = put
+  await service.stop()
+  assert.deepEqual(lane.config.providers, {}, 'unload must restore the accepted, unacknowledged write')
+  assert.equal(duringPut.claims.desktop.pid, process.pid)
+  assert.equal(duringPut.claims.desktop.session, service.session)
+  assert.equal(duringPut.pending[0].key, HTTPS)
+})
+
+test('a peer reclaims a first generation after a crash between PUT and readback', async t => {
+  const { lane, prepare, service, profile, time } = await requestFixture(t)
+  const custom = 'https://custom.example:9443'
+  const put = lane.putProviders.bind(lane)
+  lane.putProviders = async (...args) => { await put(...args); throw new Error('reply lost') }
+  await assert.rejects(prepare({ kind: 'proxy', url: OLD }, custom + '/v1/responses'))
+  lane.putProviders = put
+  const journal = JSON.parse(await readFile(service.file, 'utf8'))
+  const record = journal.lanes['lane:/fake/bili.json']
+  // Turn the fixture's still-running PID into a dead one without performing normal disposal.
+  if (record.claims.desktop) record.claims.desktop.pid = 2147483647
+  await writeFile(service.file, JSON.stringify(journal))
+  time.now += 61_000
+  const peer = await profile('web', { url: undefined })
+  await peer.service.run('timer')
+  assert.equal(lane.config.providers[custom], undefined)
+})
+
+test('a profile returning to an older journal without a request lease recovers its confirmed custom entry', async t => {
+  const { lane, where, service, profile } = await requestFixture(t)
+  const key = 'https://custom.example:9443'
+  const change = { key, after: { proxy: OLD }, record: { key, created: true, owner: 'desktop', written: { proxy: OLD } } }
+  lane.config.providers[key] = change.after
+  await mkdir(dirname(service.file), { recursive: true })
+  await writeFile(service.file, JSON.stringify({ version: 1, lanes: {
+    ['lane:' + where.configPath]: { entries: {}, claims: {}, migrated: [], suppressed: {}, pending: [change] },
+  } }))
+  const peer = await profile('web', {url: undefined})
+  await peer.service.run('timer')
+  assert.deepEqual(lane.config.providers[key], change.after, 'an unrelated profile cannot infer an old owner is dead')
+  await service.run('boot')
+  await service.stop()
+  assert.equal(lane.config.providers[key], undefined)
+})
+
+test('recover dead and empty directory locks on systems which cannot rename over a directory', async t => {
+  const dir = await temporary(t)
+  const lock = join(dir, 'egress.lock')
+  const rename = fs.rename
+  // libuv on Windows uses MoveFileExW, which refuses existing directories, including empty ones.
+  const mock = t.mock.method(fs, 'rename', async (from, to) => {
+    if (to === lock && await fs.stat(to).then(stat => stat.isDirectory(), () => false)) {
+      throw Object.assign(new Error('existing directory'), { code: 'EPERM' })
+    }
+    return rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try {
+    for (const marker of ['owner-2147483647-123-dead', undefined]) {
+      await mkdir(lock)
+      if (marker) await writeFile(join(lock, marker), '')
+      assert.equal(await withLock(lock, () => 'acquired', 500), 'acquired')
+    }
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('two live profiles converge on a changed target policy when the non-owner sends next', async t => {
+  const { service, profile, prepare, lane, where, upstream, time } = await requestFixture(t)
+  const web = await profile('web')
+  const read = url => {
+    assert.equal(url, HTTPS)
+    return Promise.resolve({ kind: 'proxy', url: NEW })
+  }
+  service.routeFor = web.service.routeFor = read
+  const browserRequest = url => web.service.beforeBili(upstream, where.origin, {kind: 'proxy', url})
+  assert.equal(await prepare(), true)
+  assert.equal(await browserRequest(OLD), true)
+  const writes = lane.puts.length
+  time.now += 20_000
+  await service.run('timer')
+  await web.service.run('timer')
+  assert.equal(lane.puts.length, writes, 'heartbeat reads local policy without rewriting the native provider')
+  assert.equal(await browserRequest(NEW), true)
+  assert.equal(lane.config.providers[HTTPS].proxy, NEW)
+})
+
+test('a shared native route cannot overwrite a different live profile policy', async t => {
+  const { service, profile, prepare, lane, where, upstream, time } = await requestFixture(t)
+  const web = await profile('web')
+  let webRoute = OLD
+  service.routeFor = async () => ({kind: 'proxy', url: NEW})
+  web.service.routeFor = async () => ({kind: 'proxy', url: webRoute})
+  await prepare()
+  await web.service.beforeBili(upstream, where.origin, {kind:'proxy', url:OLD})
+  const original = lane.config.providers[HTTPS]
+  await assert.rejects(prepare({kind:'proxy',url:NEW}), /等待/)
+  time.now += 20_000
+  await web.service.run('timer')
+  await assert.rejects(prepare({kind:'proxy',url:NEW}), /不同/)
+  assert.strictEqual(lane.config.providers[HTTPS], original)
+  assert.equal(lane.puts.length, 1)
+  webRoute = NEW
+  time.now += 20_000
+  await web.service.run('timer')
+  assert.equal(await prepare({kind:'proxy',url:NEW}), true)
+  assert.equal(lane.config.providers[HTTPS].proxy, NEW)
 })

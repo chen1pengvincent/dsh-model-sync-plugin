@@ -169,3 +169,30 @@ test('every verb the panel sends has a handler on this side', async () => {
     assert.ok(api.includes(`'${verb}'`), `the api has no handler for the verb "${verb}"`)
   }
 })
+
+test('the panel outbound switch reaches the controller when bili is absent', async () => {
+  const controller = stubController()
+  const request = mount(controller)
+  for (const enabled of [false, true]) {
+    const response = await request('POST', '/model-sync/api/settings', {outbound: {enabled}})
+    assert.equal(response.status, 200)
+    assert.deepEqual(controller.calls.at(-1)[1].outbound, { enabled })
+    assert.equal(controller.calls.at(-1)[1].bili, undefined)
+  }
+})
+
+test('bili actions expose the public diagnostic view and action status only', async () => {
+  const controller = stubController()
+  const publicBili = { written: 1, rows: [{proxy: 'http://localhost:1234'}] }
+  controller.view = async () => ({ bili: publicBili })
+  controller.syncBili = controller.revokeBili = async () => ({
+    status: 'verified', written: [{ written: { proxy: 'http://user:fixture-private@localhost:1234' } }],
+  })
+  const request = mount(controller)
+  for (const verb of ['bili', 'bili-revoke']) {
+    const response = await request('POST', '/model-sync/api/' + verb, {})
+    assert.equal(response.status, 200)
+    assert.deepEqual(response.json.bili, { ...publicBili, status: 'verified' })
+    assert.doesNotMatch(JSON.stringify(response.json), /fixture-private/)
+  }
+})

@@ -3,7 +3,7 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-3.1.5-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./package.json)
 
@@ -20,7 +20,7 @@
 - **「为什么这个模型发不了图片 / 上下文被截断 / 没有思考档位（Reasoning Effort）？」**  
   自动结合**官方 API** 与 **[models.dev](https://models.dev)** 核对每个模型的上下文窗口（`contextWindow`）、最大输出（`maxTokens`）、输入模态（文本/图片/音频/视频/PDF）与推理档位（`low`/`medium`/`high` 等）。
 - **「海外模型（OpenAI / Claude / Gemini）需要走系统代理，国内模型直连，怎么配？」**  
-  内置**系统代理智能分流开关**，只让需要代理的上游域名走本机系统代理，不影响直连厂商。
+  内置**系统代理智能分流开关**，按目标读取当前系统代理与绕过规则。支持的 HTTP/SSE 聊天可以独立使用这项能力。
 - **「供应商只支持某种特定协议（如 OpenAI Responses / Google Gemini / Anthropic），DSH 调用报错怎么办？」**  
   内置**本机回环协议转换网关**（`127.0.0.1`），在本地自动完成协议适配与模型参数注入。
 
@@ -36,7 +36,7 @@
 | **新模型上线慢** | 手动去官网翻 API 文档、复制一长串模型 ID、手改配置文件，改错一个标点就报错 | 点击 **「检查更新」**（或每天定时自动检查），新模型自动出现在列表中，按需启用 |
 | **下拉菜单太臃肿** | 一个厂商动辄三四十个历史快照模型，全挤在聊天选择框里，找常用模型像大海捞针 | 在 **「模型管理」** 里像列购物清单一样打勾——只把你常用的主力模型留在对话下拉框 |
 | **模型参数拿不准** | 不知道新模型最大支持多少 Token、能不能看图、支持哪些推理档位，只能盲填 | 自动比对**官方接口**与 **models.dev**，发现参数冲突或缺漏时在 **「待确认模型信息」** 高亮提醒，一键采用候选值 |
-| **网络与协议折腾** | 海外接口直连超时，或者厂商接口协议与宿主默认协议不一致导致无法对话 | 一键开启 **「让需要代理的模型走系统代理」**，配合本地回环网关自动搞定协议转换 |
+| **网络与协议折腾** | 海外接口直连超时，或者厂商接口协议与宿主默认协议不一致导致无法对话 | 一键开启 **「模型请求跟随系统代理」**，配合本地回环网关自动搞定协议转换 |
 | **怕改坏本地配置** | 手改 `config.yml` 怕把原有的 API Key 或其他配置冲掉 | **安全铁律**：只更新已配置供应商下的模型清单，**绝不擅自新增供应商键**；每次写入前自动备份快照，随时一键回滚 |
 
 ---
@@ -95,45 +95,63 @@
 
 ### 安装方式
 
-在 DeepSeek Harness 的插件管理中安装，或通过命令行安装到当前 Profile：
+桌面端使用 DSH 的插件管理，或从 GitHub 检出源码安装到已有的 Desktop profile。使用源码安装时，安装器将 profile 链接到当前目录，请将仓库放在长期保留的位置。
 
 ```bash
-# 从 GitHub 仓库直接安装
-dsh plugin add github:chen1pengvincent/dsh-model-sync-plugin
-
-# 或在本地克隆后通过 link 安装
-dsh plugin add --link /path/to/dsh-model-sync-plugin
+git clone https://github.com/chen1pengvincent/dsh-model-sync-plugin.git
+cd dsh-model-sync-plugin
+node scripts/install.mjs --profile desktop
+node scripts/install.mjs --profile desktop --apply
 ```
+
+第一条安装命令预览变更，第二条应用变更。正常重启 DSH 后，打开「设置 → 模型管理」。旧版用户可查阅[升级说明](./docs/upgrading-from-0.x.md)。
 
 ### 三步上手
 
 1. 打开 DeepSeek Harness **设置 → 模型管理**（插件设置页）。
-2. 如果你使用 OpenAI / Claude / Gemini 等需要代理的服务，打开顶部的 **「让需要代理的模型走系统代理」** 开关，然后点击 **「检查更新」**。
+2. 如果你使用 OpenAI / Claude / Gemini 等需要代理的服务，打开顶部的 **「模型请求跟随系统代理」** 开关，然后点击 **「检查更新」**。
 3. 在各厂商卡片下**勾选你想在聊天框里看到的模型**，点击右下角 **「保存模型选择」**；如果 **「待确认模型信息」** 标签带有数字角标，点进去核对并确认推荐的上下文长度或推理档位即可。
+
+### 模型请求跟随系统代理
+
+打开开关后，受支持的聊天在每次生成时建立独立连接。用户切换同端口节点时，由本机代理处理下一条新连接。更换系统代理端口、关闭代理或修改绕过规则后，下一条请求会重新读取配置。已开始的流使用原连接收尾。代理软件若主动断开旧连接，DSH 会收到传输错误。
+
+macOS 读取系统代理，Windows 读取当前用户的 Internet Settings，其他平台读取标准代理环境变量。回环、内网地址与适用的绕过项走直连。已声明的代理连接失败或遇到无法解析的策略，受管请求会报错。「网络出口详情」显示最近一次可观察到的聊天传输归属。目录分页和重试也按页重新选择出口。新安装的每日目录检查由用户在面板开启。
+
+普通聊天无需安装 bili 或配置协议网关。bili 已接手聊天时，插件可与经过核验的本机实例协作，保留原始域名与请求内容。若两个活跃 profile 共享同一条 bili 路由，改端口后的首条请求可能提示等待对方确认。通常在下一次 20 秒心跳后即可重新发送。WebSocket、自管连接和独立进程各有自己的传输边界。完整覆盖表、故障条件和隔离验证见[架构说明](./docs/architecture.md#聊天出站与覆盖边界)。
 
 ---
 
 ## 🏗️ 架构说明与本地开发
 
-在 `v3.1.4` 中，插件完成了全面的模块化运行时重构，将职责拆分为高内聚的独立模块（详见 [`docs/architecture.md`](./docs/architecture.md)）：
-
-- [`lib/index.js`](./lib/index.js)：插件入口、HTTP API 路由挂载与生命周期钩子。
-- [`lib/service.js`](./lib/service.js)：核心同步编排服务（定时调度、上游探测、操作串行化与持久化）。
-- [`lib/gateway.js`](./lib/gateway.js)：本机回环协议转换网关与系统代理探针。
-- [`lib/metadata.js`](./lib/metadata.js)：`models.dev` 缓存拉取、多源参数归一化与冲突检测。
-- [`lib/host-config.js`](./lib/host-config.js)：宿主 `config.yml` / `bili` 代理配置读写与快照回滚。
-- [`lib/view.js`](./lib/view.js)：前端视图状态组装与自检诊断报告生成。
-- [`lib/client.js`](./lib/client.js)：设置页前端 UI 与聊天输入框模型选择器过滤脚本。
-
-### 常用开发与验证命令
+首次维护建议使用 Node.js 24、npm 和命令行 OpenSSL。检出源码后执行以下命令。测试会创建临时 profile 和本地服务器，普通套件可以在没有 DSH、bili 和模型凭证的机器上运行。
 
 ```bash
-# 运行完整单元测试与集成测试套件（420+ 测试用例）
+npm ci
 npm test
-
-# 检查本机 DSH Profile 安装状态与启动自检结果（可选）
-npm run verify
 ```
+
+| 想修改的行为 | 从这里读起 | 先运行的回归 |
+| --- | --- | --- |
+| 模型目录、分页、字段来源与可见性 | [controller.js](./lib/controller.js)、[discovery.js](./lib/discovery.js)、[model-metadata.js](./lib/model-metadata.js)、[visibility.js](./lib/visibility.js) | `node --test test/check.test.mjs test/controller.test.mjs` |
+| 代理选择与聊天流 | [proxy.js](./lib/proxy.js) 决定出口，[chat.js](./lib/egress/chat.js) 在宿主模型调用范围内建立连接 | `node --test test/proxy-policy.test.mjs test/chat-egress.test.mjs` |
+| 同机 bili 协作与恢复 | [supervise.js](./lib/egress/supervise.js) 协调声明，[execute.js](./lib/egress/execute.js) 写前记录、写后回读 | `node --test test/egress.test.mjs test/egress-adversarial.test.mjs` |
+| 显式协议转换网关 | [server.js](./lib/gateway/server.js) 接受本地请求，[http.js](./lib/http.js) 建立上游连接 | `node --test test/gateway-server.test.mjs test/gateway-route.test.mjs` |
+| 宿主启动、面板和设置 API | [index.js](./lib/index.js) 注册生命周期，[api.js](./lib/api.js) 接收操作，[client.js](./lib/client.js) 展示公开状态，[state.js](./lib/state.js) 保存账本 | `node --test test/api.test.mjs test/panel-actions.test.mjs test/restart.test.mjs` |
+
+有 DSH 的 macOS 机器还可用宿主自带运行时验证 SDK 和模块加载。在已安装本插件的 Desktop profile 中运行：
+
+```bash
+DSH_APP='/Applications/DeepSeek Harness.app'
+export DSH_ASAR_DIR="$DSH_APP/Contents/Resources/app.asar"
+export ELECTRON_RUN_AS_NODE=1
+"$DSH_APP/Contents/MacOS/DeepSeek Harness" --test
+"$DSH_APP/Contents/MacOS/DeepSeek Harness" scripts/boot-graph.mjs --profile desktop
+"$DSH_APP/Contents/MacOS/DeepSeek Harness" scripts/rehearse.mjs --offline
+"$DSH_APP/Contents/MacOS/DeepSeek Harness" scripts/verify.mjs --profile desktop
+```
+
+`verify` 加上 `--url http://127.0.0.1:<宿主端口>` 可检查运行中的面板和供应商。原生 bili 测试在安装相应版本时启动隔离实例。验收时可从测试输出看到因缺少宿主或本机服务而跳过的项目。协议覆盖表、并发归属、持久化文件和恢复路径见[架构说明](./docs/architecture.md)。
 
 ---
 
@@ -144,4 +162,4 @@ npm run verify
 - **Pain-free Model Discovery**: Polls `/models` across OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot Kimi, xAI Grok, Qwen, Zhipu, MiniMax, OpenCode, and Ollama without ever adding unauthorized `providers.*` keys.
 - **Clean Chat Model Selector**: Check or uncheck models per provider to keep your chat model dropdown clean and focused.
 - **Multi-Source Metadata Verification**: Cross-checks `contextWindow`, `maxTokens`, multimodal input capabilities, and `reasoningEfforts` between official provider APIs and `models.dev`, highlighting discrepancies in a dedicated **Pending Review** tab.
-- **Smart System Proxy & Local Protocol Gateway**: Routes proxy-required upstream domains through your system proxy while keeping domestic providers direct, and bridges protocol differences via a local `127.0.0.1` loopback gateway.
+- **Smart System Proxy & Local Protocol Gateway**: Applies the active proxy and bypass rules to supported model requests. Protocol translation is available through an optional loopback gateway.

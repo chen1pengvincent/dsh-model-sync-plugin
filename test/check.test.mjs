@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { Controller } from '../lib/controller.js'
+import { ProxyWatcher } from '../lib/proxy.js'
 
 const PIAI = 'llm-pi-ai'
 
@@ -59,7 +60,8 @@ async function controllerWith(script, options = {}) {
     },
     logger: { warn() {}, info() {}, error() {} },
   }
-  const controller = new Controller(ctx, { dir, logger: ctx.logger, list: script, egress: { dir }, bili: { locate: () => undefined } })
+  const proxyWatcher = new ProxyWatcher({ platform: 'linux', env: { HTTPS_PROXY: 'http://127.0.0.1:7897' } })
+  const controller = new Controller(ctx, { dir, logger: ctx.logger, list: script, proxyWatcher, egress: { dir }, bili: { locate: () => undefined } })
   await controller.store.load()
   return { controller, document, dir }
 }
@@ -71,8 +73,6 @@ test('a check records the protocol, the exit, and only the ids that are new', as
     return { api: 'google-generative-ai', via: 'proxy', models: [{ id: 'gemini-4-argon' }, { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' }] }
   }
   const { controller, dir } = await controllerWith(script)
-  // The panel switch is on and the machine offers a proxy.
-  controller.proxyState = async () => ({ enabled: true, available: true, url: 'http://127.0.0.1:7897', source: 'system' })
 
   const result = await controller.check({ reason: 'manual' })
   assert.equal(result.results.length, 1)
@@ -83,7 +83,7 @@ test('a check records the protocol, the exit, and only the ids that are new', as
   assert.equal(row.upstreamCount, 2)
   assert.deepEqual(row.added, [{ id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash', blocked: '待确认模型调用协议' }])
   assert.deepEqual(row.gone, [])
-  assert.ok(calls[0].proxy !== undefined, 'the check must be handed the proxy it should use')
+  assert.equal(await calls[0].proxyFor(calls[0].baseURL + '/models'), 'http://127.0.0.1:7897')
   assert.equal(calls[0].apiKey, 'k')
   assert.deepEqual(controller.store.data.ladder, { google: 'google-generative-ai' })
 
@@ -96,9 +96,9 @@ test('a check with the switch off goes direct', async () => {
     calls.push(input)
     return { api: 'openai-completions', via: 'direct', models: [{ id: 'gemini-4-argon' }] }
   })
-  controller.proxyState = async () => ({ enabled: false, available: true, url: 'http://127.0.0.1:7897', source: 'system' })
+  controller.store.data.outbound.enabled = false
   await controller.check({})
-  assert.equal(calls[0].proxy, undefined)
+  assert.equal(await calls[0].proxyFor(calls[0].baseURL + '/models'), undefined)
 
   await rm(dir, { recursive: true, force: true })
 })
@@ -205,17 +205,16 @@ test('a failed optional catalog read is retried for candidate validation; persis
   assert.deepEqual(failed.added, first.added)
 })
 
-test('catalog checks retain an unsupported proxy so the transport can refuse it', async (t) => {
-  const url = 'socks5://localhost:1080'
+test('catalog checks surface an unsupported system policy before contacting the upstream', async (t) => {
   const { controller, dir } = await controllerWith(async (input) => {
-    assert.equal(input.proxy, url)
-    throw new Error('unsupported proxy')
+    await input.proxyFor(input.baseURL + '/models')
+    assert.fail('a SOCKS-only policy must not permit this HTTP request')
   })
   t.after(() => rm(dir, { recursive: true, force: true }))
-  controller.proxyState = async () => ({ enabled: true, available: true, url })
+  controller.proxyWatcher = new ProxyWatcher({ platform: 'linux', env: { HTTPS_PROXY: 'socks5://localhost:1080' } })
   const { results } = await controller.check({ provider: 'google' })
   assert.equal(results[0].status, 'error')
-  assert.equal(results[0].error, 'unsupported proxy')
+  assert.equal(results[0].error, 'unsupported-proxy')
 })
 
 test('a loopback baseURL is never tunnelled, even with the switch on', async () => {
@@ -226,7 +225,7 @@ test('a loopback baseURL is never tunnelled, even with the switch on', async () 
   }, { providers: { 'local-gw': { baseURL: 'http://127.0.0.1:9419/v1' } }, served: { 'local-gw': [{ id: 'local-model' }] } })
   controller.proxyState = async () => ({ enabled: true, available: true, url: 'http://127.0.0.1:7897', source: 'system' })
   await controller.check({ provider: 'local-gw' })
-  assert.equal(calls[0].proxy, undefined)
+  assert.equal(await calls[0].proxyFor(calls[0].baseURL + '/models'), undefined)
 
   await rm(dir, { recursive: true, force: true })
 })

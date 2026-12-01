@@ -2,6 +2,15 @@
 
 模型管理要回答三个独立的问题：供应商现在提供哪些模型，用户希望在对话中看到哪些模型，各字段的值有什么依据。供应商目录、DSH 的实际配置、用户选择分别保存。上游少返回一个 ID 可以触发提示，不能据此删除已配置的模型。一次目录检查可以按来源规则补全字段，模型的显示和隐藏由用户保存。
 
+## 接手时先定位实际连接
+
+新增兼容厂商时，先看已配置模型选用的协议、实际 URL，以及哪个进程建立最终连接。走相同 fetch/HTTP 生成路径的兼容厂商可直接复用已有路由测试。若换成新的传输协议，先用宿主适配器和本地上游证明钩子能看到真正的发包，再更新文末覆盖表。
+
+- `lib/index.js` 的 `apply` 创建一个 profile 的控制器。聊天、目录检查、可选协议网关分别拥有自己的连接。系统代理判定只通过 `ProxyWatcher.routeFor(url)` 进入，界面用的代理摘要不能用于发包。
+- 聊天测试要观察真实上游收到几次 POST、哪台服务器收到请求、旧流是否收到尾包，以及连接能否自然关闭。目录的 GET 可以按既定规则重试。修改传输时同时检查这两个入口。
+- `settings` API 只接收可编辑偏好。bili 的所有权凭据、写前快照和执行回执用于恢复；浏览器只读取投影后的公开状态。跨进程的改动要覆盖首次写入中断、其他 profile 在线和原持有者重启。
+- 对宿主或 Undici 升级，先跑普通 Node 套件，再用目标 Electron 跑真实 SDK 的回环测试、`boot-graph` 和离线 `rehearse`。安装新版本后再用带 `--url` 的 `verify` 检查实际服务。[环境与命令](../README.md)
+
 ## 设计沿革
 
 截至 `b9b6a83`（v3.1.3），GitHub 主线有 54 次提交、16 个版本标签。仓库的全部状态 PR 列表为空。预览分支的 `c028dc3` 已在主线历史内。以下依据提交差异、提交说明和仍在使用的入口还原设计决策。[提交历史](https://github.com/chen1pengvincent/dsh-model-sync-plugin/commits/b9b6a83/) · [全部 PR](https://api.github.com/repos/chen1pengvincent/dsh-model-sync-plugin/pulls?state=all)
@@ -24,7 +33,7 @@
 
 **协议网关。** `lib/gateway/server.js` 在首次启动网关时加载。四种协议的名单由 `protocols.js` 提供；`protocol.js` 只在跨协议请求中加载。相同协议逐字节转发，跨协议请求才经过请求、事件和 SSE 编解码。共享中间表示涵盖消息、工具和流式事件。跨协议能力受目标协议限制，例如 Gemini 的工具结果按函数名关联。网关写回前重新核对供应商、端点及协议；路由在操作途中被删除时保留删除结果。撤销时恢复原本显式配置或继承的地址。还有依赖协议收拢的模型时，撤销路由会被拒绝。宿主卸载时关闭监听器，清理定时器；下游停读或断开时，向上游传递背压或取消。
 
-**出网。** `lib/http.js` 使用 net/tls socket，使目录读取和网关转发独立于宿主的全局 dispatcher、fetch 改写和其他插件。HTTP CONNECT、响应大小上限与三种响应体分帧均有专门测试。网关从缓存的健康状态选择出口。`lib/egress/` 独立处理声明的观察、决策、加锁、执行和回读；受管变更执行前备份配置。手工代理探测失败时保留原值。bili 的 60 秒首轮熔断冷却由 bili 自己维护。
+**出网。** 目录和协议网关使用独立的 net/tls HTTP 客户端，聊天在宿主的模型调用范围内使用 fetch 的逐请求 dispatcher。二者共享目标 URL 的系统代理决策。bili 的配置归属和本地核验由监督器负责。
 
 ## 持久化与升级
 
@@ -70,3 +79,39 @@ DSH_APP="/Applications/DeepSeek Harness.app"
 ELECTRON_RUN_AS_NODE=1 DSH_ASAR_DIR="$DSH_APP/Contents/Resources/app.asar" \
   "$DSH_APP/Contents/MacOS/DeepSeek Harness" --test test/boot-graph.test.mjs
 ```
+
+## 聊天出站与覆盖边界
+
+取证基线为 DSH Desktop 0.2.2-rc.5 的 `Contents/Resources/app.asar/dsh/node_modules`。`@deepseek-ai/dsh-llm/lib/index.js` 的 `LlmRuntime.stream` 把调用交给 `ctx.waterfall(this, "llm/stream", …)`，终点是该调用选中的 adapter。模型准备和鉴权可能早于 waterfall。模型协议、URL 和请求体由供应商适配器生成。插件通过 `ctx.on` 和 `ctx.effect` 绑定传输的作用域及卸载。 `dsh-settings` 的 `mutate` 会更新带修订号的持久配置，所以聊天开关完全绕开这条写入路径。
+
+`dsh-llm-pi-ai/lib/index.js` 的 `PROTOCOLS` 允许手工指定 Chat Completions、Responses、Anthropic Messages、Google Generative AI 四种协议。内置目录另有 41 个聊天 provider ID、10 种协议。如下按实际模型的协议归类。同一供应商可出现在多行。
+
+| 宿主聊天路径 | 插件可以接管的范围 | 证据与限制 |
+| --- | --- | --- |
+| DeepSeek 官方 API key、DeepSeek 账号 | 原生 Messages 生成 | `dsh-llm-deepseek/lib/index.js` 使用 fetch POST 到 `messagesApiRoot(...)/messages`。账号目录、文件上传、登录和续签有独立生命周期 |
+| OpenAI Chat Completions、Responses、Azure OpenAI Responses、Anthropic Messages | SDK 通过同进程 fetch 发送的 POST/SSE | 包括采用相同协议的 Kimi、OpenRouter、Groq、GitHub Copilot、MiniMax、xAI 等模型。自定义兼容上游保留域名、路径前缀和鉴权头 |
+| Google Generative AI、Google Vertex | `generateContent` 和 `streamGenerateContent` HTTP | 官方固定地址也能在发包时选择出口。Vertex 的应用默认凭证、OAuth 等独立鉴权请求不在这条生成路径里 |
+| Mistral Conversations、pi-messages（Radius） | HTTP POST/SSE | `mistral-conversations.js` 调用 `v1/chat/completions`，`pi-messages.js` 调用 `/messages` |
+| OpenAI Codex Responses | SSE 路径可接管 | 同一适配器的 WebSocket 传输拥有自己的连接和会话。宿主决定是否选用 SSE |
+| Amazon Bedrock ConverseStream | 交给 AWS SDK | Smithy 传输和事件流没有经过上述 fetch 发送边界 |
+| 外部 CLI、独立进程、已缓存旧 fetch 的第三方客户端、通过 fetch 第二参数指定 dispatcher 的 SDK | 由连接的实际所有者控制 | 旧 fetch 引用在热安装时可以绕开新钩子。宿主重启可让启动后创建的标准客户端获得当前入口。用户自管的 bili 路径和配置保留原有归属 |
+
+Node 的 `fetch(url, { dispatcher })` 允许调用方显式持有传输，此时面板显示外部传输。若调用方仅把 dispatcher 存入预先构造的原生 `Request` 再调用 `fetch(request)`，Node 将其保存在私有字段；插件会对受支持的生成路径使用受管 dispatcher。需要保留自定义 mTLS/代理的调用方应将 dispatcher 同时放在 fetch 的第二参数。
+
+普通模型出站只修改内存里的请求级 dispatcher，沿用 SDK 的 URL、鉴权头、body 和响应对象。每次非幂等生成独占一个上游连接。固定代理端口背后的选路没有标准通知，从客户端无法观测节点变更。复用既有隧道会把下一条请求留在旧出口，新 CONNECT 由代理按当时规则路由。HTTP/SSE 应用字节和回复尾事件可保持原样，TCP 分段由网络决定。若外部代理主动杀死旧隧道，客户端无法恢复已丢失的流；生成请求在本传输层不重播。上层 SDK 或宿主自行发起的新尝试属于独立调用。
+
+本机回环实测使用 Node 24.22.3、Undici 7.30.2、同一 HTTP 代理和同一已验签 TLS 上游。上游立即发首个 SSE 事件。两种方式各预热 10 次，交替测量 64 对请求。独立建连的首事件 P50/P95 为 3.378/3.999 毫秒，复用为 0.541/1.132 毫秒。配对中位差 2.836 毫秒。公网 RTT、系统策略读取和模型推理均未计入。
+
+| 配置或事件 | 下一次受管请求的行为 |
+| --- | --- |
+| 明确关闭系统代理，或命中本地/绕过名单 | 建立直连，由系统网络栈决定是否经过 TUN 或路由器 |
+| 配置有效 HTTP 代理 | 新建到指定入口的连接，HTTPS 在隧道内验签 |
+| 端口拒绝、代理拒绝 CONNECT、仅 SOCKS/PAC/WPAD 或无法可靠读取策略 | 报告失败，受管连接没有备用直连分支 |
+| bili 热启停 | 根据真实发送目标识别本机转发，校验实例和路由归属。已归属的代理配置在本地锁下更新和回读。原生 bili 负责提示词、缓存和协议转换 |
+| DSH 强退、端口重新分配、并行 Desktop/Web | 通用聊天开关始终保留持久的原始上游，重启后新建作用域并重新读策略。显式启用的旧版协议翻译网关有单独的恢复账本 |
+
+从 3.1.6-local.1 删除 `lib/egress/verge.js`、控制套接字发现、按域名发起的后台 CONNECT、Gemini 专用前置等待和节点状态 UI。保留 bili 本地身份核验、所有权账本及健康/配置接口。系统策略和目录按实际目标读取。新安装默认只做本地启动自查，已保存的每日目录任务沿用用户配置。
+
+已核验的 bili 原生配置只有一个按上游 origin 生效的路由位置。共享同一 origin 的 Desktop/Web 更换端口时，首个请求可能收到 `bili-peer-pending`。其余实例在下一次本机心跳（通常 20 秒）重读该目标的策略，确认一致后可再次发起请求；若确认互斥，返回 `bili-peer-policy-conflict`。插件不会重发生成请求。相同出口可以共享；最后一个持有者正常卸载时交还声明。强退后由共享账本、实例身份和租约进行核对。已验证的 0.1.218 原生测试运行在隔离进程内，测试域名的直连也映射到可计数的本地 TLS 上游。
+
+自动化入口为 `node --test test/chat-egress.test.mjs test/proxy-policy.test.mjs test/bili-egress-native.test.mjs`。无 bili 环境会执行普通聊天传输和策略用例。安装受支持的 bili 时会额外启动原生夹具。 `scripts/rehearse.mjs --offline` 使用临时 profile、合成凭证和回环目录。宿主的原生登录、模型准备、后台服务和另行配置的重试各有独立的网络生命周期。

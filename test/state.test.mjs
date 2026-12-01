@@ -104,3 +104,35 @@ test('a corrupt state file is archived rather than silently overwritten', async 
     await rm(path, { recursive: true, force: true })
   }
 })
+
+test('outbound migrates the old visible switch and the canonical switch wins on subsequent loads', async t => {
+  const path = await dir()
+  t.after(() => rm(path, {recursive: true, force: true}))
+  for (const [legacy, expected] of [
+    [{ bili: {enabled: false}, proxy: {enabled: true} }, false],
+    [{ bili: {enabled: true}, proxy: {enabled: false} }, true],
+    [{ bili: {enabled: false}, outbound: {enabled: true} }, true],
+    [{ bili: {enabled: false}, outbound: {enabled: 'false'} }, false],
+  ]) {
+    await writeFile(join(path, 'state.json'), JSON.stringify({version: 1, ...legacy}))
+    const state = await new Store(path).load()
+    assert.equal(state.outbound.enabled, expected)
+    assert.equal(state.bili.enabled, expected)
+  }
+})
+
+test('parallel snapshots keep distinct files and mask headers in deeply nested host settings', async t => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const store = new Store(path)
+  let sections = { headers: { authorization: 'fixture-private' } }
+  for (let i = 0; i < 12; i++) sections = { child: sections }
+  const files = await Promise.all([1, 2].map(() => store.snapshot('before-edit-org/model', sections)))
+  assert.notEqual(files[0], files[1])
+  for (const file of files) {
+    const raw = await readFile(file, 'utf8')
+    assert.equal(JSON.parse(raw).label, 'before-edit-org/model')
+    assert.match(raw, /"authorization": "\*\*\*"/)
+    assert.doesNotMatch(raw, /fixture-private/)
+  }
+})

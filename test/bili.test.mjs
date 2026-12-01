@@ -230,7 +230,7 @@ test('turning the switch off takes the entries back out', async () => {
   }
 })
 
-test('a vanished proxy clears the entries instead of leaving them dead', async () => {
+test('missing proxy information preserves an owned route until an explicit policy is available', async () => {
   const lane = fakeLane()
   const env = { HTTPS_PROXY: PROXY }
   const watcher = new ProxyWatcher({ platform: 'linux', env })
@@ -241,8 +241,8 @@ test('a vanished proxy clears the entries instead of leaving them dead', async (
     delete env.HTTPS_PROXY
     watcher.invalidate()
     const gone = await controller.syncBili({ reason: 'test' })
-    assert.equal(gone.status, 'revoked')
-    assert.deepEqual(lane.config.providers, {})
+    assert.equal(gone.status, 'no-proxy')
+    assert.deepEqual(lane.config.providers, { ['https://generativelanguage.googleapis.com']: { proxy: PROXY } })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

@@ -18,6 +18,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { Controller } from '../lib/controller.js'
+import { loadModelsDev } from '../lib/models-dev.js'
 
 const PIAI = 'llm-pi-ai'
 const GOOGLE_BASE = 'https://generativelanguage.googleapis.com/v1beta'
@@ -264,13 +265,14 @@ test('undo and boot retain a route that was reselected while the earlier setting
   assert.ok(controller.store.data.gateway.entries.google)
 
   await edit(GOOGLE_BASE)
-  const llm = ctx.get('llm')
-  const list = llm.listModels.bind(llm)
-  llm.listModels = async (...args) => {
-    llm.listModels = list
+  const credentials = ctx.get('credentials')
+  const resolve = credentials.resolve.bind(credentials)
+  credentials.resolve = async (...args) => {
+    credentials.resolve = resolve
     await edit(baseURL)
-    return list(...args)
+    return resolve(...args)
   }
+  ctx.get('llm').listModels = () => assert.fail('gateway recovery must use local settings')
   await controller.reconcileGatewayPort(controller.gatewayHandle.port)
   assert.equal(document[PIAI].providers.google.baseURL, baseURL)
   assert.ok(controller.store.data.gateway.entries.google)
@@ -962,8 +964,8 @@ test('the gateway re-reads the machine proxy, so turning it on later moves egres
   const dir = await mkdtemp(join(tmpdir(), 'model-sync-gw-exit-'))
   /** @type {string | undefined} */
   let url
-  let reachable = true
-  const proxyWatcher = { current: async () => ({ url, source: 'test', detail: 'stub' }) }
+  const proxyWatcher = { current: async () => ({ url, source: 'test' }),
+    routeFor: async () => url ? {kind: 'proxy', url} : {kind: 'direct'} }
   const fake = harness({ profileDir: dir })
   const gateway = fakeGateway()
   const controller = new Controller(fake.ctx, {
@@ -973,32 +975,19 @@ test('the gateway re-reads the machine proxy, so turning it on later moves egres
     gateway,
     listAll: fakeListAll().listAll,
     proxyWatcher,
-    egress: { dir, probe: async () => ({ reachable, ok: reachable, reason: reachable ? 'ok' : 'refused' }) },
+    egress: { dir },
   })
   await controller.store.load()
   try {
     await controller.routeGateway({ provider: 'google' })
-    // The exit was resolved when the listener started: nothing to use yet.
-    assert.equal(controller.proxyForHost('api.openai.com'), undefined)
-
+    const decide = () => gateway.created[0].proxyFor('api.openai.com', 'https://api.openai.com/v1/responses')
+    assert.equal(await decide(), undefined)
     url = 'http://127.0.0.1:7897'
-    await controller.refreshExit()
-    assert.equal(controller.proxyForHost('api.openai.com'), 'http://127.0.0.1:7897')
-
-    reachable = false
-    await controller.refreshExit()
-    assert.equal(controller.proxyForHost('api.openai.com'), undefined)
-    await controller.view()
-    assert.equal(controller.proxyForHost('api.openai.com'), undefined, 'the panel does not overwrite the probed exit')
-    reachable = true
-    await controller.refreshExit()
-    assert.equal(controller.proxyForHost('api.openai.com'), url)
-
-    // Reference directories still go direct: tunnelling to loopback through a
-    // proxy only spends the timeout budget.
+    assert.equal(await decide(), url)
+    url = 'http://127.0.0.1:3128'
+    assert.equal(await decide(), url)
     url = undefined
-    await controller.refreshExit()
-    assert.equal(controller.proxyForHost('api.openai.com'), undefined)
+    assert.equal(await decide(), undefined)
   } finally {
     await controller.stopGateway()
     assert.equal(controller.exitTimer, undefined)
@@ -1065,4 +1054,24 @@ test('two starts at once open one listener', async () => {
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('restoring a routed provider at startup and idle timer ticks do not call account or public model catalogs', async (t) => {
+  const { ctx, controller, dir } = await controllerFor({ gateway: { port: 40000 } })
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  await controller.routeGateway({ provider: 'google' })
+  await controller.stopGateway()
+  controller.gateway = fakeGateway({ reassignedPort: 41234 })
+  const publicCalls = []
+  const forbidden = (kind) => async () => { publicCalls.push(kind); throw Error('unexpected external call during restore') }
+  ctx.get('llm').listModels = forbidden('host listModels')
+  controller.list = forbidden('list')
+  controller.listAll = forbidden('listAll')
+  controller.modelsDevLoader = options => loadModelsDev({ ...options, fetch: forbidden('models.dev network') })
+  await controller.start()
+  await controller.egress.run('boot')
+  await controller.egress.run('timer')
+  assert.ok(controller.gatewayHandle)
+  assert.equal(controller.timer, undefined, 'the catalog schedule is off unless enabled')
+  assert.deepEqual(publicCalls, [])
 })

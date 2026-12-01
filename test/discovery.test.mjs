@@ -153,9 +153,19 @@ test('a model check follows the Anthropic and Gemini cursors and keeps each mode
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   try {
     for (const api of ['anthropic-messages', 'google-generative-ai']) {
-      const result = await listModels({ baseURL: `http://127.0.0.1:${server.address().port}`, candidates: [api], timeoutMs: 4000 })
+      const urls = []
+      const baseURL = `http://127.0.0.1:${server.address().port}`
+      const options = { baseURL, candidates: [api], timeoutMs: 4000, proxy: 'socks5://unused',
+        proxyFor: async url => { urls.push(url); return undefined } }
+      const result = await listModels(options)
       assert.deepEqual(result.models.map(({ id }) => id), ['first', 'second'])
       assert.equal(result.complete, true)
+      const first = listingUrl(baseURL, api)
+      const cursor = api === 'google-generative-ai' ? 'pageToken' : 'after_id'
+      assert.deepEqual(urls, [first, first + '&' + cursor + '=second-page'])
+      urls.length = 0
+      await listAll(options)
+      assert.deepEqual(urls, [first, first + '&' + cursor + '=second-page'])
     }
   } finally {
     await new Promise((resolve) => server.close(resolve))

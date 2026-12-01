@@ -14,7 +14,7 @@ import net from 'node:net'
 import { once } from 'node:events'
 import { after, before, test } from 'node:test'
 
-import { createGateway, MAX_ERROR_BYTES, protocolOfTail, splitGatewayPath } from '../lib/gateway/server.js'
+import { createGateway, protocolOfTail, splitGatewayPath } from '../lib/gateway/server.js'
 
 /** @type {http.Server} */
 let upstream
@@ -33,7 +33,19 @@ before(async () => {
     request.on('data', (chunk) => chunks.push(chunk))
     request.on('end', () => {
       const body = Buffer.concat(chunks).toString('utf8')
-      seen.push({ path: request.url ?? '', headers: request.headers, body })
+      seen.push({ path: request.url ?? '', headers: request.headers, body, bytes: Buffer.concat(chunks) })
+      if (request.url?.startsWith('/opaque/')) {
+        response.setHeader('Connection', 'keep-alive, x-hop-response')
+        response.setHeader('x-hop-response', 'strip')
+        response.setHeader('set-cookie', ['first=1; Path=/', 'second=2; Path=/'])
+        response.setHeader('x-request-id', 'upstream-trace')
+        response.setHeader('cache-control', 'private, no-cache')
+        response.setHeader('content-type', 'application/json')
+        response.setHeader('retry-after', '5')
+        response.writeHead(429)
+        response.end(Buffer.concat(chunks))
+        return
+      }
 
       // Holds the stream open forever: used to prove the gateway hangs up on the
       // provider when the caller goes away, instead of holding its socket until
@@ -50,7 +62,7 @@ before(async () => {
 
       if (request.url === '/long-error/chat/completions') {
         response.writeHead(503, { 'content-type': 'text/plain' })
-        response.end(Buffer.alloc(MAX_ERROR_BYTES * 3, 'a'))
+        response.end(Buffer.alloc(196_609, 'a'))
         return
       }
 
@@ -138,9 +150,10 @@ function routeTable(overrides = {}) {
 
 function call(gateway, path, body, extra = {}) {
   return new Promise((resolve, reject) => {
-    const payload = Buffer.from(JSON.stringify(body))
+    const payload = Buffer.isBuffer(body) ? body : Buffer.from(JSON.stringify(body))
     const headers = { 'content-type': 'application/json', 'content-length': String(payload.length), authorization: 'Bearer sk-test', ...extra }
     if (extra.authorization === null) delete headers.authorization
+    if (extra['transfer-encoding']) delete headers['content-length']
     const request = http.request({
       host: '127.0.0.1',
       port: gateway.port,
@@ -192,7 +205,7 @@ test('an unsupported configured proxy fails the gateway request before contactin
   }
 })
 
-test('a large upstream error is capped at the exact byte budget', async () => {
+test('a large upstream error crosses the gateway intact without a separate buffering limit', async () => {
   const gateway = createGateway({ routes: () => routeTable({
     upstreamBaseURL: `http://127.0.0.1:${upstreamPort}/long-error`,
   }) })
@@ -200,7 +213,7 @@ test('a large upstream error is capped at the exact byte budget', async () => {
   try {
     const reply = await call(gateway, '/g/r1/chat/completions', { model: 'm1' })
     assert.equal(reply.status, 503)
-    assert.equal(reply.text, 'a'.repeat(MAX_ERROR_BYTES))
+    assert.equal(reply.text, 'a'.repeat(196_609))
   } finally {
     await gateway.stop()
   }
@@ -237,8 +250,8 @@ test('an unknown route is a 503, not a crash and not an empty 200', async () => 
   }
 })
 
-test('a request without a model field is refused before any upstream call', async () => {
-  const gateway = createGateway({ routes: () => routeTable(), hostNeedsProxy: () => false })
+test('a mixed route requires a model before selecting an upstream protocol', async () => {
+  const gateway = createGateway({ routes: () => routeTable({ models: new Map([['m1', 'anthropic-messages']]) }), hostNeedsProxy: () => false })
   await gateway.start()
   const before = seen.length
   try {
@@ -633,4 +646,70 @@ test('a base that already ends in /v1 is not doubled on the passthrough path', a
   } finally {
     await gateway.stop()
   }
+})
+
+
+test('same-protocol responses preserve end-to-end headers, repeated cookies and the original body', async () => {
+  const actual = []
+  const root = `http://127.0.0.1:${upstreamPort}/opaque/v1beta?deployment=test`
+  const gateway = createGateway({
+    routes: () => routeTable({ upstreamBaseURL: root, models: new Map(), tap: 'google-generative-ai' }),
+    proxyFor: async (host, url) => { actual.push([host, url]); return undefined },
+  })
+  await gateway.start()
+  try {
+    const path = '/v1beta/models/example:streamGenerateContent?alt=sse'
+    const bytes = Buffer.from(' {  "contents" : [] }  \n')
+    const reply = await call(gateway, '/g/r1' + path, bytes, {
+      'transfer-encoding': 'chunked', connection: 'close, x-hop-client', 'x-hop-client': 'strip',
+      'proxy-authorization': 'local-test', 'x-goog-api-key': 'upstream-test', 'x-request-id': 'client-trace',
+    })
+    const expected = '/opaque/v1beta/models/example:streamGenerateContent?deployment=test&alt=sse'
+    assert.deepEqual(actual, [['127.0.0.1', `http://127.0.0.1:${upstreamPort}${expected}`]])
+    const hit = seen.at(-1)
+    assert.equal(hit.path, expected)
+    assert.deepEqual(hit.bytes, bytes)
+    assert.equal(hit.headers['transfer-encoding'], undefined)
+    assert.equal(hit.headers['x-hop-client'], undefined)
+    assert.equal(hit.headers['proxy-authorization'], undefined)
+    assert.equal(hit.headers['x-goog-api-key'], 'upstream-test')
+    assert.equal(hit.headers['x-request-id'], 'client-trace')
+    assert.equal(reply.status, 429)
+    assert.equal(reply.headers['x-hop-response'], undefined)
+    assert.deepEqual(reply.headers['set-cookie'], ['first=1; Path=/', 'second=2; Path=/'])
+    assert.equal(reply.headers['x-request-id'], 'upstream-trace')
+    assert.equal(reply.headers['retry-after'], '5')
+    assert.equal(reply.headers['cache-control'], 'private, no-cache')
+    assert.equal(reply.text, bytes.toString())
+  } finally { await gateway.stop() }
+})
+
+test('a rejected async proxy decision sends zero upstream POSTs', async () => {
+  const before = seen.length
+  const gateway = createGateway({
+    routes: () => routeTable(),
+    proxyFor: async () => { throw new Error('unsupported system policy') },
+  })
+  await gateway.start()
+  try {
+    const reply = await call(gateway, '/g/r1/chat/completions', { model: 'm1' })
+    assert.equal(reply.status, 502)
+    assert.equal(seen.length, before)
+  } finally { await gateway.stop() }
+})
+
+
+test('the gateway accepts local SDK traffic and declines foreign browser source or authority', async (t) => {
+  const gateway = createGateway({routes: () => routeTable()})
+  await gateway.start()
+  t.after(() => gateway.stop())
+  const path = '/g/r1/chat/completions'
+  const before = seen.length
+  for (const headers of [{origin: 'https://fixture.invalid'}, {origin: 'http://localhost:9399'}, {origin: 'http://localhost:99999'},
+    {'sec-fetch-site': 'cross-site'}, {host: 'fixture.invalid'}]) {
+    const reply = await call(gateway, path, {model: 'm1'}, {...headers, authorization: null})
+    assert.equal(reply.status, 403)
+  }
+  assert.equal(seen.length, before)
+  assert.equal((await call(gateway, path, {model: 'm1'}, {host: 'localhost:' + gateway.port})).status, 200)
 })

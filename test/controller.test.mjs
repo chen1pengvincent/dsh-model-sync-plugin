@@ -439,7 +439,7 @@ async function controllerFor(options = {}) {
   return { ...fake, controller, dir }
 }
 
-test('a first boot on an empty directory arms the timer and writes nothing', async () => {
+test('a first boot on an empty directory is local-only and writes no provider settings', async () => {
   // This is the exact state of a freshly installed profile: no state.json, no
   // snapshots, and one `start()` that has to leave a working panel behind.
   const { controller, dir, writes } = await controllerFor()
@@ -447,10 +447,9 @@ test('a first boot on an empty directory arms the timer and writes nothing', asy
     await controller.start()
     const view = await controller.view()
     assert.equal(view.selfCheck.ok, true, JSON.stringify(view.selfCheck.failures))
-    assert.equal(view.schedule.enabled, true, 'a fresh install must arm the daily check')
+    assert.equal(view.schedule.enabled, false)
     assert.ok(view.providers.length > 0, 'the panel needs rows on the very first render')
     assert.deepEqual(writes, [], 'booting must not write to the settings')
-    assert.ok(controller.bootCheckDue() === true || controller.bootCheckDue() === false)
   } finally {
     controller.dispose()
     await rm(dir, { recursive: true, force: true })
@@ -859,43 +858,14 @@ test('a write that leaves the route with no models at all is rolled back', async
   }
 })
 
-test('the daily check is armed on a fresh install, and it only reads', async () => {
-  // Requirement ③ is "pull the upstream list every day". A default-off timer
-  // made a fresh install look broken: no schedule, no data, and a switch the
-  // user did not know about. The check itself only records what upstream
-  // offers — writing still needs the panel's confirm — so on is the safe
-  // default rather than a silent risk.
-  const { controller, document } = await controllerFor()
-  const view = await controller.view()
-  assert.deepEqual(view.schedule, { enabled: true, hour: 9 })
-  assert.ok(controller.nextScheduledAt() > Date.now(), 'a timer must be armed')
-
-  // Arming it must not have written anything: the schedule is a read-only job.
-  assert.equal(document[PIAI].providers.google.models, undefined)
-
-  await rm(controller.store.dir, { recursive: true, force: true })
-})
-
-test('a launch only checks when the ledger is stale and the daily timer is not about to fire', async () => {
-  const { controller } = await controllerFor()
-  const at = (hour, minute, second = 0) => new Date(2026, 10, 16, hour, minute, second).getTime()
-  controller.store.data.schedule = { enabled: true, hour: 9 }
-
-  // Nothing has ever been checked.
-  assert.equal(controller.bootCheckDue(at(12, 0)), true)
-
-  // A check an hour ago is fresh enough.
-  controller.store.data.summary = { at: at(11, 0) }
-  assert.equal(controller.bootCheckDue(at(12, 0)), false)
-
-  // A check from yesterday is not.
-  controller.store.data.summary = { at: at(9, 0) - 24 * 60 * 60 * 1000 }
-  assert.equal(controller.bootCheckDue(at(12, 0)), true)
-
-  // The daily timer firing in half a minute wins: two checks would collide.
-  assert.equal(controller.bootCheckDue(at(8, 59, 30)), false)
-
-  await rm(controller.store.dir, { recursive: true, force: true })
+test('daily catalog traffic requires an enabled schedule and survives restarting the controller', async t => {
+  const { controller, dir } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  assert.equal(controller.nextScheduledAt(), undefined)
+  await controller.settings({schedule: { enabled: true, hour: 9 }})
+  assert.ok(controller.nextScheduledAt() > Date.now())
+  await controller.store.load()
+  assert.deepEqual(controller.store.data.schedule, { enabled: true, hour: 9 })
 })
 
 test('a route whose address lives on its models borrows it from the address table', async () => {
@@ -1508,5 +1478,19 @@ test('an empty input list is missing, not a user pin', async () => {
     assert.deepEqual(document[PIAI].providers.google.models[0].input, ['text', 'image'])
   } finally {
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('invalid panel settings preserve profile preferences and owned routing records', async t => {
+  const { controller, dir } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  const before = structuredClone(controller.store.data)
+  for (const patch of [
+    { bili: { written: [] } }, { bili: { origin: 'fixture' } }, { gateway: { entries: {} } },
+    { gateway: { port: 1234 } }, { schedule: { enabled: 'false' } }, { schedule: { hour: null } },
+    { outbound: [] }, { ignored: { provider: 'model' } },
+  ]) {
+    await assert.rejects(controller.settings(patch), { status: 400 })
+    assert.deepEqual(controller.store.data, before)
   }
 })

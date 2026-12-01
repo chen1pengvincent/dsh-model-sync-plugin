@@ -231,7 +231,7 @@ test('the real view payload renders in the real panel', async () => {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
 })
 
-test('network details display the unreachable warning and circuit cooldown', async () => {
+test('network details display ownership warnings and the HTTP coverage boundary', async () => {
   const render = await loadPanel({ interactive: true })
   const warning = 'bili 有 1 条现有代理声明未通过探测，这些声明未改动。'
   const props = { view: { bili: { enabled: true, warning }, providers: [] } }
@@ -252,7 +252,7 @@ test('network details display the unreachable warning and circuit cooldown', asy
   trigger.props.onClick({ currentTarget: {} })
   const details = textOf(render(props))
   assert.match(details, /这些声明未改动/)
-  assert.match(details, /首轮冷却为 60 秒/)
+  assert.match(details, /WebSocket、Bedrock/)
   props.view.bili.warning = undefined
   assert.doesNotMatch(textOf(render(props)), /这些声明未改动/)
 })
