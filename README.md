@@ -3,7 +3,7 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-3.1.4-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-3.1.5-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./package.json)
 

@@ -110,7 +110,10 @@ async function main() {
   } catch {
     activationError = undefined
   }
-  let verdict = inspectFiles({ manifest, state, lane, source: SOURCE, packageName: PACKAGE, activationError })
+  // A disk-only check cannot identify a legacy declaration by its port:
+  // the current listener may load another file with --config.
+  const sameConfig = typeof lanePath === 'string' && state?.bili?.configIdentity === lanePath
+  let verdict = inspectFiles({ manifest, state, lane, sameConfig, source: SOURCE, packageName: PACKAGE, activationError })
 
   const url = typeof args['url'] === 'string' ? args['url'].replace(/\/+$/, '') : undefined
   if (url !== undefined) {

@@ -293,6 +293,16 @@ test('every button and switch survives a click without throwing', async () => {
   assert.ok(panel.text().length > 0)
 })
 
+test('a PUT with a lost reply can still be withdrawn from the panel', async () => {
+  const panel = await mount({ view: view({ bili: { enabled: true, written: 0, status: 'applied-unverified' } }) })
+  panel.buttons('连接设置')[0].props.onClick({ currentTarget: {} })
+  panel.rerender()
+  assert.equal(panel.buttons('撤销插件的声明')[0].props.disabled, false)
+  panel.click('撤销插件的声明')
+  await panel.buttons('确认撤销')[0].props.onClick()
+  assert.ok(panel.calls.some(({ url }) => url.endsWith('/bili-revoke')))
+})
+
 test('possible legacy routes have no delete action', async () => {
   const panel = await mount({ view: view({ legacy: [{ provider: 'alpha-chat' }] }) })
   assert.match(panel.text(), /待核对的旧版路由/)

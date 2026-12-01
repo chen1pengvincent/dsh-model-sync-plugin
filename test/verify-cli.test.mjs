@@ -51,7 +51,7 @@ async function home(options = {}) {
       version: 1,
       proxy: { enabled: true },
       schedule: { enabled: true, hour: 9 },
-      bili: { enabled: true, written: [] },
+      bili: options.bili ?? { enabled: true, written: [] },
       gateway: { enabled: false, entries: {} },
       selfCheck: { at: '2026-11-16T10:50:00.000Z', ok: true, failures: [], warnings: [] },
     }, undefined, 2)}\n`, 'utf8')
@@ -139,4 +139,17 @@ test('a missing profile is an inspection failure, not a clean bill of health', a
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+test('disk verification leaves legacy proxy ownership pending when only a historical port is available', async (t) => {
+  const dir = await home({ bili: { origin: 'http://127.0.0.1:18000', written: [{ key: 'https://api.openai.com' }] } })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const registry = join(dir, 'billion-context')
+  await mkdir(registry)
+  await writeFile(join(registry, 'port-zone.json'), JSON.stringify({ lanes: { dsh: 18001 } }))
+  const config = join(dir, 'other-config.json')
+  await writeFile(config, JSON.stringify({ providers: {}, upstreamProxyMode: 'system' }))
+  const result = await verify(dir, { XDG_STATE_HOME: dir, BILI_CONFIG_FILE: config, BILLION_CONTEXT_PROXY: '' })
+  assert.equal(result.code, 0, result.out)
+  assert.match(result.out, /等待运行实例核对/)
 })

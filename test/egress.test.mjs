@@ -343,7 +343,7 @@ test('backup failure, a 409, and a same-key external edit never overwrite provid
   const { service } = await profile('desktop')
   const backup = lane.backup
   lane.backup = async () => { throw new Error('backup unavailable') }
-  assert.equal((await service.run('manual')).status, 'rejected')
+  assert.equal((await service.run('manual')).status, 'error')
   assert.equal(lane.puts.length, 0)
 
   lane.backup = async (...args) => {
@@ -371,7 +371,7 @@ test('a dropped PUT response is reconciled from the real table before the next a
     await put(...args)
     throw new Error('reply lost')
   }
-  assert.equal((await service.run('manual')).status, 'rejected')
+  assert.equal((await service.run('manual')).status, 'applied-unverified')
   assert.equal((await journal()).pending.length, 1)
   lane.putProviders = put
   await service.run('timer')
@@ -391,7 +391,7 @@ test('a 500 after a successful file write does not lose ownership or present it 
   assert.equal((await service.run('manual')).status, 'applied-unverified')
   assert.equal((await journal()).pending.length, 1)
   lane.putProviders = put
-  assert.equal((await service.run('timer')).status, 'applied-unverified')
+  assert.equal((await service.run('timer')).status, 'applied')
   assert.equal(store.data.bili.written.length, 1)
   assert.equal((await journal()).pending, undefined)
   assert.equal(lane.puts.length, 1)
@@ -536,4 +536,90 @@ test('start arms both timers once and stop disarms them before they can run', as
   await service.stop()
   assert.deepEqual(calls, [timeouts[0], intervals[0]])
   assert.equal(lane.puts.length, 0)
+})
+
+test('legacy revoke survives another config and the same port serving a different table', async (t) => {
+  const { lane, profile } = await supervisorFixture(t)
+  const { service, store } = await profile('desktop')
+  const original = lane.origin
+  const record = { key: HTTPS, created: true, written: { proxy: OLD } }
+  Object.assign(store.data.bili, { enabled: true, origin: original, written: [record] })
+  lane.origin = 'http://127.0.0.1:18788'
+  assert.equal((await service.run('timer')).status, 'conflict')
+  assert.deepEqual(store.data.bili.written, [record])
+  store.data.bili.enabled = false
+  assert.equal((await service.run('timer')).status, 'revoke-pending')
+  assert.deepEqual(store.data.bili.written, [record])
+  assert.equal(store.data.bili.origin, original)
+  lane.origin = original
+  assert.equal((await service.run('timer')).status, 'revoke-pending')
+  assert.equal(lane.puts.length, 0)
+  lane.config.providers[HTTPS] = record.written
+  assert.equal((await service.run('timer')).status, 'disabled')
+  assert.equal(lane.puts.length, 1)
+  assert.deepEqual(lane.config.providers, {})
+})
+
+test('a lost PUT survives an offline revoke and a fresh supervisor before safe removal', async (t) => {
+  const { lane, profile, journal } = await supervisorFixture(t)
+  const desktop = await profile('desktop')
+  const put = lane.putProviders.bind(lane)
+  lane.putProviders = async (...args) => { await put(...args); throw new Error('reply lost') }
+  assert.equal((await desktop.service.run('manual')).status, 'applied-unverified')
+  assert.equal(desktop.store.data.bili.written.length, 0)
+  const get = lane.getConfig.bind(lane)
+  lane.getConfig = async () => { throw new Error('control went offline') }
+  assert.equal((await desktop.service.run('timer')).status, 'applied-unverified')
+  assert.equal((await desktop.service.run('revoke')).status, 'revoke-pending')
+  assert.equal((await journal()).pending.length, 1)
+  assert.equal(lane.puts.length, 1)
+  await desktop.service.stop()
+  const fresh = await profile('desktop')
+  lane.getConfig = get
+  lane.putProviders = put
+  assert.equal((await fresh.service.run('timer')).status, 'revoked')
+  assert.equal(lane.puts.length, 2)
+  assert.equal((await journal()).pending, undefined)
+  assert.deepEqual(lane.config.providers, {})
+  await fresh.service.run('timer')
+  assert.equal(lane.puts.length, 2)
+})
+
+test('a failed last GET before dispatch leaves no pending PUT or rejection', async (t) => {
+  const { lane, profile, journal } = await supervisorFixture(t)
+  const { service } = await profile('desktop')
+  const get = lane.getConfig.bind(lane)
+  let reads = 0
+  lane.getConfig = async () => { if (++reads === 2) throw new Error('lane stopped'); return get() }
+  assert.equal((await service.run('manual')).status, 'waiting-bili')
+  assert.equal((await journal()).pending, undefined)
+  assert.equal(lane.puts.length, 0)
+})
+
+test('disabling a non-owner releases its claim before the owner disables', async (t) => {
+  const { lane, profile } = await supervisorFixture(t)
+  const owner = await profile('desktop')
+  await owner.service.run('manual')
+  const peer = await profile('web')
+  await peer.service.run('manual')
+  assert.equal(peer.store.data.bili.written.length, 0)
+  peer.store.data.bili.enabled = false
+  await peer.service.run('settings')
+  owner.store.data.bili.enabled = false
+  await owner.service.run('settings')
+  assert.deepEqual(lane.config.providers, {})
+})
+
+test('an authoritative shared ledger releases unchanged keys despite a neighbouring external edit', async (t) => {
+  const openai = 'api.openai.com'
+  const key = 'https://' + openai
+  const { lane, profile } = await supervisorFixture(t)
+  const { service, store } = await profile('desktop', { hosts: [GOOGLE, openai] })
+  await service.run('manual')
+  delete store.data.bili.configIdentity
+  store.data.bili.enabled = false
+  lane.config.providers[HTTPS] = { proxy: OLD, note: 'user edit' }
+  assert.equal((await service.run('timer')).status, 'disabled')
+  assert.equal(lane.config.providers[key], undefined)
+  assert.deepEqual(lane.config.providers[HTTPS], { proxy: OLD, note: 'user edit' })
 })

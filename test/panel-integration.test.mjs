@@ -256,3 +256,11 @@ test('network details display the unreachable warning and circuit cooldown', asy
   props.view.bili.warning = undefined
   assert.doesNotMatch(textOf(render(props)), /这些声明未改动/)
 })
+
+test('an inactive bili candidate and unfinished withdrawal stay visible in the panel', async () => {
+  const render = await loadPanel()
+  const view = { providers: [], bili: { enabled: false, found: false, candidate: true, status: 'revoke-pending' } }
+  assert.match(textOf(render({ view })), /核对并撤销代理声明/)
+  view.bili = { enabled: true, found: false, candidate: true, status: 'waiting-bili' }
+  assert.match(textOf(render({ view })), /等待 bili 就绪/)
+})

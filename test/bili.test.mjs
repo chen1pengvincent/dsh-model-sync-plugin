@@ -426,7 +426,7 @@ test('a lane config that cannot be read is never written over', async () => {
   const { controller, dir } = await controllerFor(lane)
   try {
     const done = await controller.syncBili({ reason: 'test' })
-    assert.equal(done.status, 'rejected')
+    assert.equal(done.status, 'error')
     assert.match(String(done.error), /没有写入/)
     assert.equal(lane.puts.length, 0, 'writing an empty table would delete the user entries')
   } finally {
@@ -549,4 +549,101 @@ test('DSH_MODEL_SYNC_EGRESS_DIR isolates journal writes from the real egress dir
   const journal = JSON.parse(await readFile(join(journalDir, 'egress.json'), 'utf8'))
   assert.ok(journal.lanes['lane:/tmp/x.json'])
   assert.equal(await modificationTime(), before)
+})
+
+test('DSH discovery requires an unambiguous instance and honours an explicitly attached lane', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'bili-registry-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const registry = join(dir, 'instances')
+  await mkdir(registry)
+  const manual = { origin: 'http://127.0.0.1:19001', pid: 42 }
+  const dsh = { origin: 'http://127.0.0.1:19002', pid: 43, lane: 'dsh', instanceId: 'dsh-A' }
+  const discover = (env = {}) => locate({ dir, env, isAlive: () => true })
+  await writeFile(join(dir, 'proxy-origin'), JSON.stringify(manual))
+  await writeFile(join(dir, 'port-zone.json'), JSON.stringify({ lanes: { dsh: 19001 } }))
+  assert.equal(discover().pid, 42, 'a live legacy record can be verified at DSH’s own port')
+  await writeFile(join(registry, 'dsh-A.json'), JSON.stringify(dsh))
+  assert.equal(discover().pid, 43)
+  await writeFile(join(registry, 'dsh-B.json'), JSON.stringify({ ...dsh, origin: 'http://127.0.0.1:19003', pid: 44 }))
+  assert.equal(discover().source, 'candidate', 'multiple live DSH instances lack an association to this host')
+  assert.equal(discover({ BILLION_CONTEXT_PROXY: manual.origin }).pid, 42)
+  assert.equal(discover({ BILLION_CONTEXT_PROXY: 'https://example.com' }), undefined)
+})
+
+test('panel and supervisor leave historical endpoints and mismatched processes alone', async (t) => {
+  const where = { origin: 'http://127.0.0.1:18787', configPath: '/tmp/fake', source: 'candidate' }
+  const lane = fakeLane({ locate: () => where })
+  let configReads = 0
+  lane.getConfig = async () => { configReads++; return { status: 200, text: '{"providers":{}}' } }
+  const { controller, dir } = await controllerFor(lane)
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.bili.getHealth = async () => ({ ok: true, pid: 11, instanceId: 'other' })
+  for (const source of ['candidate', 'instance']) {
+    Object.assign(where, { source, pid: 11, instanceId: 'wanted' })
+    const view = await controller.biliState([])
+    assert.equal(view.candidate, true)
+    assert.equal(view.found, false)
+    assert.equal(view.status, 'waiting-bili')
+    assert.equal((await controller.syncBili()).status, 'waiting-bili')
+    assert.equal(configReads, 0)
+    assert.equal(lane.puts.length, 0)
+  }
+  await writeFile(join(dir, 'egress.json'), 'broken journal')
+  assert.equal((await controller.view()).bili.status, 'error', 'the remaining settings panel stays available')
+})
+
+test('disabling a legacy false rejection with an empty ledger skips the control port even when rendering', async (t) => {
+  let discoveries = 0
+  const lane = fakeLane({ locate: () => { discoveries++; return undefined } })
+  const { controller, dir } = await controllerFor(lane)
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  Object.assign(controller.store.data.bili, { enabled: false, status: 'rejected', phase: 'error', error: 'could not reach 127.0.0.1:18787' })
+  assert.equal((await controller.biliState([])).status, 'disabled')
+  assert.equal((await controller.egress.run('timer')).status, 'disabled')
+  assert.equal(discoveries, 0)
+})
+
+test('panel ownership and self-check use the live config path and value', async (t) => {
+  const key = 'https://generativelanguage.googleapis.com'
+  const originalProxy = { proxy: PROXY }
+  const lane = fakeLane({ config: { path: '/custom/live-B.json', providers: { [key]: { proxy: 'http://127.0.0.1:7011' } } } })
+  const { controller, dir } = await controllerFor(lane)
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.refreshModelsDev = async () => { throw new Error('offline fixture') }
+  Object.assign(controller.store.data.bili, { status: 'applied', written: [{ key, written: originalProxy }],
+    configIdentity: '/custom/original-A.json' })
+  const inspect = () => controller.biliState([{ baseURL: GOOGLE_BASE }])
+  const other = await inspect()
+  assert.equal(other.configPath, '/custom/live-B.json')
+  assert.equal(other.status, 'conflict')
+  assert.equal(other.written, 0)
+  assert.equal(other.recorded, 1)
+  assert.equal(other.rows[0].owned, false)
+  assert.equal((await controller.selfCheck()).failures.some(row => row.area === 'bili'), false)
+  lane.config.path = '/custom/original-A.json'
+  assert.equal((await inspect()).rows[0].owned, false, 'an external edit never counts as our write')
+  lane.config.providers[key] = originalProxy
+  assert.equal((await inspect()).written, 1)
+  assert.equal((await controller.selfCheck()).failures.some(row => row.area === 'bili'), false)
+})
+
+
+test('self-check never judges legacy declarations against a different origin or infers direct egress', async (t) => {
+  const key = 'https://generativelanguage.googleapis.com'
+  const lane = fakeLane({ config: { path: '/custom/bili.json', providers: {}, upstreamProxy: PROXY } })
+  const { controller, dir } = await controllerFor(lane)
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.refreshModelsDev = async () => { throw new Error('offline fixture') }
+  const saved = controller.store.data.bili
+  Object.assign(saved, { status: 'applied', origin: 'http://127.0.0.1:18788',
+    written: [{ key, created: true, written: { proxy: PROXY } }] })
+  const other = await controller.selfCheck()
+  assert.equal(other.failures.some(row => row.area === 'bili'), false)
+  assert.ok(other.warnings.some(row => row.area === 'bili' && row.message.includes('核对')))
+  saved.origin = lane.locate().origin
+  const same = await controller.selfCheck()
+  const failures = same.failures.filter(row => row.area === 'bili')
+  assert.equal(failures.length, 1)
+  assert.match(failures[0].message, /没有.*代理条目/)
+  assert.doesNotMatch(failures[0].message, /直连/)
 })

@@ -27,7 +27,7 @@ const HTTPS = `https://${GOOGLE}`
 const MITM = `mitm://${GOOGLE}`
 const OLD = 'http://127.0.0.1:7897'
 const ALT = 'http://127.0.0.1:7890'
-const LIVE_ORIGIN = 'http://127.0.0.1:18787'
+const LIVE_ORIGIN = `http://127.0.0.1:${Number(process.env.DSH_MODEL_SYNC_TEST_BILI_PORT ?? 18787)}`
 const liveOnly = { skip: process.env.DSH_MODEL_SYNC_TEST_LIVE_BILI !== '1' && 'set DSH_MODEL_SYNC_TEST_LIVE_BILI=1 to test a running bili instance' }
 
 const ALIVE = { ok: true, reachable: true, reason: 'ok' }
@@ -110,7 +110,7 @@ async function liveLane() {
 
 test('A1: the real bili GET satisfies the raw-vs-providers guard readLane relies on', liveOnly, async (t) => {
   const live = await liveLane()
-  if (live === undefined) return t.skip('bili is not running on 18787')
+  if (live === undefined) return t.skip('the configured test lane is offline')
   const parsed = JSON.parse(live.reply.text)
   assert.equal(typeof parsed.raw, 'string', 'bili must keep returning raw, or readLane reads nothing')
   const lane = await readLane({ getConfig }, { origin: LIVE_ORIGIN })
@@ -121,7 +121,7 @@ test('A1: the real bili GET satisfies the raw-vs-providers guard readLane relies
 
 test('A2: the real bili accepts the narrow providers write the executor sends', liveOnly, async (t) => {
   const live = await liveLane()
-  if (live === undefined) return t.skip('bili is not running on 18787')
+  if (live === undefined) return t.skip('the configured test lane is offline')
   const before = JSON.parse(live.reply.text).providers
   // Never rewrite a real table that has user content in it.
   if (Object.keys(before).length !== 0) return t.skip('bili has live provider entries; not rewriting them')
@@ -139,7 +139,7 @@ test('A3: a bili table read back inconsistently is refused instead of written', 
   })
   const { service } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
   const result = await service.run('boot')
-  assert.equal(result.status, 'rejected')
+  assert.equal(result.status, 'error')
   assert.equal(lane.puts.length, 0)
 })
 
@@ -283,7 +283,7 @@ test('A12: a bili control origin that is not loopback is refused rather than dia
   const { service } = await makeSupervisor(t, dir, lane, { clock, proxyUrl: OLD })
   const result = await service.run('boot')
   assert.equal(lane.puts.length, 0)
-  assert.equal(result.status, 'rejected')
+  assert.equal(result.status, 'error')
   assert.match(String(result.error), /not local/)
 })
 

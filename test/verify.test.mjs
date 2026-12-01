@@ -177,3 +177,23 @@ test('the printed verdict leads with failures and ends with a one-line answer', 
   assert.match(text, /⚠️ {2}\[定时\]/u)
   assert.match(lines.at(-1) ?? '', /1 个问题需要处理/u)
 })
+
+test('legacy self-check corrections preserve untruncated findings, original notes and the real verdict count', async () => {
+  const { withoutLegacyBiliFailure } = await import('../lib/verify.js')
+  const mistaken = { area: 'bili', message: 'bili 拒绝了写进去的代理声明：could not reach 127.0.0.1:18787: connect ECONNREFUSED 127.0.0.1:18787' }
+  const other = Array.from({ length: 9 }, (_, i) => ({ area: 'providers', message: '独立检查 ' + i }))
+  const full = { ok: false, failures: [mistaken, ...other], warnings: [], notes: ['原始备注'] }
+  const saved = { ...full, failures: full.failures.slice(0, 8), text: format(full) }
+  const corrected = withoutLegacyBiliFailure(saved)
+  assert.equal(corrected.ok, false)
+  assert.equal(corrected.failures.length, 7)
+  assert.match(corrected.text, /独立检查8/)
+  assert.match(corrected.text, /原始备注/)
+  assert.match(corrected.text, /❌ 9 个问题需要处理/)
+  assert.doesNotMatch(corrected.text, /拒绝了写进去/)
+  assert.match(saved.text, /❌ 10 个问题需要处理/)
+  const ninth = { ...full, failures: [...other, mistaken] }
+  const hidden = withoutLegacyBiliFailure({ ...ninth, text: format(ninth), failures: other.slice(0, 8) })
+  assert.doesNotMatch(hidden.text, /拒绝了写进去/)
+  assert.match(hidden.text, /❌ 9 个问题需要处理/)
+})
