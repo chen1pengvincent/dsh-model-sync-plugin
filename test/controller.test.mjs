@@ -1774,3 +1774,34 @@ test('a v1→v2 ledger migration is an informational note, not a self-check fail
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+test('a specific post-write refusal keeps its message through apply (MINOR1)', async () => {
+  const { controller, document, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    controller.store.data.checks = {
+      google: { status: 'ok', catalog: [{ id: 'gemini-4-argon' }], added: [{ id: 'gemini-new' }] },
+    }
+    const before = JSON.stringify(document[PIAI])
+    const original = controller.persistVisibility
+    controller.persistVisibility = async () => {
+      const refusal = new Error('DeepSeek 账号的模型至少保留一个。全部隐藏会连带移除设置卡片。')
+      throw Object.assign(refusal, { status: 409, safe: true, publicMessage: refusal.message })
+    }
+    try {
+      await assert.rejects(
+        () => controller.apply({ provider: 'google', ids: ['gemini-new'], showInPicker: true, pickerChanges: [] }),
+        (error) => {
+          assert.equal(error.status, 409)
+          assert.match(error.publicMessage, /至少保留一个/, 'the typed reason survives the apply catch')
+          assert.doesNotMatch(error.publicMessage, /插件状态未能保存/)
+          return true
+        },
+      )
+    } finally {
+      controller.persistVisibility = original
+    }
+    assert.equal(JSON.stringify(document[PIAI]), before, 'the model list was rolled back')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})

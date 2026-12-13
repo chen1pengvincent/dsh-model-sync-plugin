@@ -12,7 +12,7 @@
 
 ## 命令
 
-- 全量测试：`ELECTRON_RUN_AS_NODE=1 "<DSH>" --test test/*.test.mjs`（本机 524 tests / 0 fail / 4 skipped）
+- 全量测试：`ELECTRON_RUN_AS_NODE=1 "<DSH>" --test test/*.test.mjs`（本机 528 tests / 0 fail / 4 skipped）
 - 传输矩阵：`test/transport.test.mjs`（Undici 7.30.1 与 8.12.4，CONNECT+TLS+SSE）
 - 本地打包/验证：`node scripts/dev/pack.mjs`、`node scripts/dev/matrix.mjs`、`node scripts/dev/verify-local.mjs`
 - 宿主契约预检：`node scripts/contract-preflight.mjs`（也可 `npm run contract`）

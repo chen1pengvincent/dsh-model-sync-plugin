@@ -12,7 +12,7 @@
 
 ## Commands
 
-- Full suite: `ELECTRON_RUN_AS_NODE=1 "<DSH>" --test test/*.test.mjs` (this machine: 524 tests, 0 fail, 4 skipped)
+- Full suite: `ELECTRON_RUN_AS_NODE=1 "<DSH>" --test test/*.test.mjs` (this machine: 528 tests, 0 fail, 4 skipped)
 - Transport matrix: `test/transport.test.mjs` (Undici 7.30.1 and 8.12.4, CONNECT+TLS+SSE)
 - Local build/verify: `node scripts/dev/pack.mjs`, `node scripts/dev/matrix.mjs`, `node scripts/dev/verify-local.mjs`
 - Host contract preflight: `node scripts/contract-preflight.mjs` (also `npm run contract`)

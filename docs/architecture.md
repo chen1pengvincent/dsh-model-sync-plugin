@@ -29,7 +29,7 @@
 
 **保存与撤销。** `controller.js` 编排写入，`plan.js` 生成模型列表的变更。提交前读取最新配置，带 revision 调用 `settings.mutate`，保留写前快照。原生选择器通过可见性 API 读取 `[provider, id]` 隐藏清单。模型字段的复核要求路由、revision、候选来源和值仍与预览一致。账本落盘失败时，字段回滚先确认宿主版本和插件刚写入的内容。旧的 `prune` 请求返回 409；另一个 `cleanup` API 只接受显式指定且宿主注册表未识别的键，面板仅展示待核对项。
 
-**面板与自查。** `lib/client.js` 只注册一个 `settings.section`。模型选择、字段复核分别使用草稿，第三页显示同步历史。`lib/model-metadata.js` 负责字段规则，以及从当前路由和账本生成复核行和历史。面板 API 保留原有 `metadata` 和 `review` 返回结构。自查共用诊断字段，单独获取最新供应商、网关和 bili 状态；启动等待供应商注册时只重读路由。打开面板或保存选择时，仍按需读取会话使用量。宿主挂载路由后，首次 API 请求等待本地账本加载，不必等待网络目录刷新。
+**面板与自查。** `lib/client.js` 只注册一个 `settings.section`。模型选择、字段复核分别使用草稿，第三页显示同步历史。`lib/catalog/model-metadata.js` 负责字段规则，以及从当前路由和账本生成复核行和历史。面板 API 保留原有 `metadata` 和 `review` 返回结构。自查共用诊断字段，单独获取最新供应商、网关和 bili 状态；启动等待供应商注册时只重读路由。打开面板或保存选择时，仍按需读取会话使用量。宿主挂载路由后，首次 API 请求等待本地账本加载，不必等待网络目录刷新。
 
 **协议网关。** `lib/gateway/server.js` 在首次启动网关时加载。四种协议的名单由 `protocols.js` 提供；`protocol.js` 只在跨协议请求中加载。相同协议逐字节转发，跨协议请求才经过请求、事件和 SSE 编解码。共享中间表示涵盖消息、工具和流式事件。跨协议能力受目标协议限制，例如 Gemini 的工具结果按函数名关联。网关写回前重新核对供应商、端点及协议；路由在操作途中被删除时保留删除结果。撤销时恢复原本显式配置或继承的地址。还有依赖协议收拢的模型时，撤销路由会被拒绝。宿主卸载时关闭监听器，清理定时器；下游停读或断开时，向上游传递背压或取消。
 
@@ -82,7 +82,7 @@ ELECTRON_RUN_AS_NODE=1 DSH_ASAR_DIR="$DSH_APP/Contents/Resources/app.asar" \
 
 ## 聊天出站与覆盖边界
 
-取证基线为 DSH Desktop 0.2.2-rc.5 的 `Contents/Resources/app.asar/dsh/node_modules`。`@deepseek-ai/dsh-llm/lib/index.js` 的 `LlmRuntime.stream` 把调用交给 `ctx.waterfall(this, "llm/stream", …)`，终点是该调用选中的 adapter。模型准备和鉴权可能早于 waterfall。模型协议、URL 和请求体由供应商适配器生成。插件通过 `ctx.on` 和 `ctx.effect` 绑定传输的作用域及卸载。 `dsh-settings` 的 `mutate` 会更新带修订号的持久配置，所以聊天开关完全绕开这条写入路径。
+取证基线为 DSH Desktop 0.3.0-rc.1 的 `Contents/Resources/app.asar/dsh/node_modules`。`@deepseek-ai/dsh-llm/lib/index.js` 的 `LlmRuntime.stream` 把调用交给 `ctx.waterfall(this, "llm/stream", …)`，终点是该调用选中的 adapter。模型准备和鉴权可能早于 waterfall。模型协议、URL 和请求体由供应商适配器生成。插件通过 `ctx.on` 和 `ctx.effect` 绑定传输的作用域及卸载。 `dsh-settings` 的 `mutate` 会更新带修订号的持久配置，所以聊天开关完全绕开这条写入路径。
 
 `dsh-llm-pi-ai/lib/index.js` 的 `PROTOCOLS` 允许手工指定 Chat Completions、Responses、Anthropic Messages、Google Generative AI 四种协议。内置目录另有 41 个聊天 provider ID、10 种协议。如下按实际模型的协议归类。同一供应商可出现在多行。
 

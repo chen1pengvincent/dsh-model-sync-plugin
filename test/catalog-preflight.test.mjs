@@ -28,6 +28,16 @@ test('missing address and capacities are predicted as refusals', () => {
   assert.equal(hostRejectionReason({ target: { provider: 'p', api: undefined, requestBaseURL: undefined }, native: described, model: { id: 'x' } }), undefined)
 })
 
+test('an entry-level baseURL is not address evidence (pi-ai ignores it)', () => {
+  const reason = hostRejectionReason({
+    target: { provider: 'p', api: 'openai-completions', requestBaseURL: undefined },
+    native: { byId: new Map(), protocolCount: 1 },
+    entry: { id: 'x', baseURL: 'https://entry.example/v1' },
+    model: { id: 'x', baseURL: 'https://entry.example/v1' },
+  })
+  assert.match(reason ?? '', /地址/, 'only route-level baseURL/default counts')
+})
+
 test('preflightAdditions keeps host-resolvable ids and reports skipped ones', async () => {
   const { accepted, skipped } = await preflightAdditions({
     target,
