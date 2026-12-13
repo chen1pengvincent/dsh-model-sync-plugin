@@ -11,7 +11,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -20,7 +20,7 @@ import { Controller } from '../lib/controller.js'
 import { indexModelsDev } from '../lib/catalog/models-dev.js'
 import { additionOp, buildModelsWrite, removalOp, restoreOp } from '../lib/plan.js'
 import { foreignProviderKeys } from '../lib/targets.js'
-import { format } from '../lib/verify.js'
+import { format, inspectView } from '../lib/verify.js'
 
 const PIAI = 'llm-pi-ai'
 const DEEPSEEK = 'llm-deepseek'
@@ -427,6 +427,11 @@ test('one picker save registers a new model and hides an existing model without 
 /** A controller over a temp state directory. */
 async function controllerFor(options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'model-sync-test-'))
+  // Seed a ledger before the controller is constructed: this is exactly what a
+  // user upgrading from 3.2.0 boots with.
+  if (options.preloadState !== undefined) {
+    await writeFile(join(dir, 'state.json'), JSON.stringify(options.preloadState))
+  }
   const fake = harness({ ...options, profileDir: dir })
   // Tests must never reach the real bili lane: one stray sync would rewrite
   // another plugin's config. `locate` returning undefined is the honest fake.
@@ -1719,6 +1724,52 @@ test('the apply path runs the preflight and reports skipped additions (M5)', asy
         return true
       })
     assert.equal(writes.length, 0, 'no settings write for a refused addition')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a v1→v2 ledger migration is an informational note, not a self-check failure (live regression)', async () => {
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    preloadState: {
+      version: 1,
+      outbound: { enabled: true },
+      hiddenModels: [['google', 'gemini-4-argon']],
+      ignored: { google: ['old-model'] },
+      schedule: { enabled: false, hour: 9 },
+      bili: { enabled: false, written: [] },
+      gateway: { enabled: false, entries: {} },
+      metadata: { records: {}, logs: [] },
+    },
+  })
+  try {
+    assert.equal(controller.store.migratedFrom, 1, 'the ledger was migrated, not rejected')
+    await controller.start()
+
+    const view = await controller.view()
+    assert.equal(view.notices?.[0]?.kind, 'state-migration')
+    assert.equal(view.notices[0].severity, 'note')
+    const stateProblem = view.problems.find((row) => row.provider === 'state')
+    assert.equal(stateProblem?.severity, 'note', 'the migration notice must not look like a failure')
+    assert.match(stateProblem.reason, /迁移/)
+
+    const verdict = inspectView(view)
+    assert.equal(verdict.ok, true, format(verdict))
+    assert.doesNotMatch(format(verdict), /账本没有被读入/)
+    assert.match(format(verdict), /账本提示/)
+    // The boot self-check stored for the panel agrees: no red row on upgrade.
+    assert.equal(controller.store.data.selfCheck?.ok, true, JSON.stringify(controller.store.data.selfCheck?.failures))
+    assert.ok(!(controller.store.data.selfCheck?.failures ?? []).some((row) => row.area === 'state'))
+
+    // A genuine unreadable ledger must still fail loudly. (The live host answers
+    // a 503 instead of a view; this pins the verifier side of that contract.)
+    const broken = inspectView({
+      ...view,
+      problems: [...view.problems, { provider: 'state', severity: 'error', reason: '账本无法读取：EACCES' }],
+    })
+    assert.equal(broken.ok, false)
+    assert.match(format(broken), /账本没有被读入：账本无法读取/)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

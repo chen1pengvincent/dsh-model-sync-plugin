@@ -10,6 +10,7 @@
 - 修复上游目录解析：支持 `modalities.input`、`capabilities.reasoning.effort`、`api.*.base_url`，按 `type`/能力过滤非对话模型。
 - 用 `getProjections` 替代 `sessionProjections.snapshot`（保留旧接口回退）。
 - 新增插件管理展示元数据（`locale/en.json`、`locale/zh.json`、`icon.svg`、`docs/DETAIL.md`），客户端通过 `ctx.locale.register/bind` 注册中英文字典并以内置中文为默认回退。
+- 修复 v1→v2 账本迁移在启动自查中被误报为「账本没有被读入」的问题：迁移与归档提示现在以 `severity: note` 出现在既有提示区，不再产生红色失败；真正的账本读取错误仍由 503 与自查失败明确报告。
 - 重组宿主代码为清晰分层（入口/组合根、状态与迁移、设置适配、目录/元数据、发现、应用/计划、可见性投影、网关、API、自查、错误分类），并新增 `scripts/dev/` 本地打包与验证脚本。
 
 ## 3.2.0 — 2026-12-02
