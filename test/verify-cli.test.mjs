@@ -26,7 +26,7 @@ const run = promisify(execFile)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE = 'dsh-model-sync'
 
-/** A profile shaped exactly like the one `scripts/install.mjs --apply` leaves. */
+/** A profile shaped exactly like the one `scripts/dev/install-local.mjs` leaves. */
 function manifest(options = {}) {
   return {
     name: 'dsh-profile-desktop',

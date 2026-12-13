@@ -24,7 +24,7 @@ test('a fresh directory loads as an empty ledger', async () => {
   try {
     const store = new Store(path)
     const data = await store.load()
-    assert.equal(data.version, 1)
+    assert.equal(data.version, 2)
     assert.deepEqual(data.checks, {})
     assert.equal(store.rejected, undefined)
     // A missing file is a first run. Reporting it as a rejected state file put
@@ -94,7 +94,7 @@ test('a corrupt state file is archived rather than silently overwritten', async 
     await writeFile(join(path, 'state.json'), corrupt, 'utf8')
     const store = new Store(path)
     const data = await store.load()
-    assert.equal(data.version, 1)
+    assert.equal(data.version, 2)
     assert.deepEqual(data.checks, {})
     // Unreadable bytes are still bytes someone might want back, so they are moved
     // aside like a foreign version instead of being replaced by the next save.
@@ -135,4 +135,41 @@ test('parallel snapshots keep distinct files and mask headers in deeply nested h
     assert.match(raw, /"authorization": "\*\*\*"/)
     assert.doesNotMatch(raw, /fixture-private/)
   }
+})
+
+test('a v1 ledger migrates to v2 in place, keeps every choice and records the migration', async t => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const v1 = {
+    version: 1,
+    outbound: { enabled: false },
+    schedule: { enabled: true, hour: 7 },
+    hiddenModels: [['google', 'gemini-4-argon']],
+    ignored: { google: ['old-model'] },
+    ladder: { google: 'openai-completions' },
+    checks: { google: { status: 'ok', catalog: [{ id: 'gemini-4-argon' }] } },
+    metadata: { records: { google: { 'gemini-4-argon': { fields: {} } } }, logs: [], fetchedAt: 1, stale: true },
+    bili: { enabled: false, written: [] },
+    gateway: { enabled: false, entries: {} },
+  }
+  await writeFile(join(path, 'state.json'), JSON.stringify(v1), 'utf8')
+  const store = new Store(path)
+  const data = await store.load()
+  assert.equal(data.version, 2)
+  assert.equal(store.migratedFrom, 1)
+  assert.equal(data.outbound.enabled, false)
+  assert.deepEqual(data.schedule, { enabled: true, hour: 7 })
+  assert.deepEqual(data.hiddenModels, [['google', 'gemini-4-argon']])
+  assert.deepEqual(data.ignored, { google: ['old-model'] })
+  assert.equal(data.checks.google.status, 'ok')
+  assert.deepEqual(data.metadata.records, v1.metadata.records)
+  assert.deepEqual(data.metadata.catalogProvenance, {})
+  assert.ok(data.notices.some((row) => row.kind === 'state-migration'))
+
+  // The migration is persisted: the next load is already v2 and does not repeat it.
+  const again = new Store(path)
+  const reloaded = await again.load()
+  assert.equal(reloaded.version, 2)
+  assert.equal(again.migratedFrom, undefined)
+  assert.equal(reloaded.hiddenModels.length, 1)
 })

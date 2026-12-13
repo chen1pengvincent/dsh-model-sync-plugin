@@ -1597,3 +1597,35 @@ test('the panel view reports the projection state, and an inactive filter is a w
     await rm(dir, { recursive: true, force: true })
   }
 })
+
+/* ─────────────── metadata provenance (MS-4) ─────────────── */
+
+test('installed-catalog values are host-sourced, fingerprinted, and go stale when the catalog drops the id', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-x' }] })
+  try {
+    // The route's own listing does not describe the model, so only the installed
+    // catalog can: that value must be recorded as `host`, never as `official`.
+    controller.store.data.checks = { google: { status: 'ok', catalog: [] } }
+    controller.nativeCatalog = async () => [
+      { id: 'gemini-x', api: 'google-generative-ai', contextWindow: 111_000, maxTokens: 11_000, input: ['text'] },
+    ]
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI), { updated: 0, promoted: 0, adopted: 0 })
+    const record = controller.store.data.metadata.records.google['gemini-x']
+    assert.ok(record, 'the ledger row exists')
+    assert.equal(record.fields.contextWindow.source, 'host', 'the installed catalog is not the provider official answer')
+    assert.equal(record.pending, true)
+    const provenance = controller.store.data.metadata.catalogProvenance.google
+    assert.equal(typeof provenance?.fingerprint, 'string')
+    assert.equal(provenance.count, 1)
+
+    // A host update no longer describes the id: the values are kept but stale,
+    // and the existing review data says so instead of presenting them as official.
+    controller.nativeCatalog = async () => [{ id: 'something-else', api: 'google-generative-ai' }]
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI), { updated: 0, promoted: 0, adopted: 0 })
+    assert.equal(controller.store.data.metadata.records.google['gemini-x'].stale, true)
+    const reviewed = controller.reviewModels(await controller.freshTarget('google', PIAI), ['gemini-x'])[0]
+    assert.ok(reviewed.issues.some((issue) => issue.kind === 'absent'), 'stale rows are marked in the existing review data')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
