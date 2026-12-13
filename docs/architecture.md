@@ -98,6 +98,16 @@ ELECTRON_RUN_AS_NODE=1 DSH_ASAR_DIR="$DSH_APP/Contents/Resources/app.asar" \
 
 Node 的 `fetch(url, { dispatcher })` 允许调用方显式持有传输，此时面板显示外部传输。若调用方仅把 dispatcher 存入预先构造的原生 `Request` 再调用 `fetch(request)`，Node 将其保存在私有字段；插件会对受支持的生成路径使用受管 dispatcher。需要保留自定义 mTLS/代理的调用方应将 dispatcher 同时放在 fetch 的第二参数。
 
+### 传输实现：仅使用 Undici 公共 API
+
+聊天出站只通过 `require('undici')` 的公共根导出取用 `Agent`、`ProxyAgent`、`Pool`，8.x 另取 `Dispatcher1Wrapper.wrapHandler`；不再引用 `undici/lib/**`，也不再改写 `pool.connect`。代理 CONNECT 池由公共 `ProxyAgent({ clientFactory })` 选项返回的 `Pool` 承担，CONNECT 响应头等待时间仍为 5 秒。插件支持 **Undici 7 与 8 两个主版本**，并在本地分别用 Undici 7.30.1（profile 副本）与 8.12.4（app.asar 副本）跑 CONNECT + TLS + SSE 矩阵；测试命令见 `test/transport.test.mjs`。
+
+加载根导出会在进程尚无全局 dispatcher 时装入该副本的 Agent。插件在 `require('undici')` 之前先让 Node 生成自己的惰性 Web 全局与 dispatcher（`ensureHostDispatcher()`），因此宿主与 SDK 已持有的全局 dispatcher 不变；`test/transport.test.mjs` 和 SDK 夹具都会断言这一点。
+
+传输不可用时的降级是保守的：目标为直连/回环时交给宿主 fetch（`status: delegated`，语义相同）；目标需要代理时抛 `transport-unavailable`，**绝不回退直连**；消费者 handler 是更新一代而当前只有 7.x 副本无法适配时，派发前抛 `transport-incompatible`，同样记为 `blocked`。新原因码仍是短标识符。
+
+SDK 在每次请求注入自己的 dispatcher（例如 `@google/genai` 的默认客户端）属于“调用方显式持有传输”，插件按既有约定显示 `delegated` 并且不读策略。宿主自带的 pi-ai Google 适配器显式传入 `fetch`，因此仍走受管连接；两种行为都有 SDK 夹具子测试覆盖。
+
 普通模型出站只修改内存里的请求级 dispatcher，沿用 SDK 的 URL、鉴权头、body 和响应对象。每次非幂等生成独占一个上游连接。固定代理端口背后的选路没有标准通知，从客户端无法观测节点变更。复用既有隧道会把下一条请求留在旧出口，新 CONNECT 由代理按当时规则路由。HTTP/SSE 应用字节和回复尾事件可保持原样，TCP 分段由网络决定。若外部代理主动杀死旧隧道，客户端无法恢复已丢失的流；生成请求在本传输层不重播。上层 SDK 或宿主自行发起的新尝试属于独立调用。
 
 本机回环实测使用 Node 24.22.3、Undici 7.30.2、同一 HTTP 代理和同一已验签 TLS 上游。上游立即发首个 SSE 事件。两种方式各预热 10 次，交替测量 64 对请求。独立建连的首事件 P50/P95 为 3.378/3.999 毫秒，复用为 0.541/1.132 毫秒。配对中位差 2.836 毫秒。公网 RTT、系统策略读取和模型推理均未计入。

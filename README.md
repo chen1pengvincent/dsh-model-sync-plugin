@@ -130,6 +130,8 @@ macOS 读取系统代理，Windows 读取当前用户的 Internet Settings，其
 
 首次维护建议使用 Node.js 24、npm 和命令行 OpenSSL。检出源码后执行以下命令。测试会创建临时 profile 和本地服务器，普通套件可以在没有 DSH、bili 和模型凭证的机器上运行。
 
+聊天出站只使用 Undici 的公共 API（`Agent`/`ProxyAgent`/`Pool`/`Dispatcher1Wrapper`），**同时支持并测试 Undici 7 与 8**（本地矩阵：7.30.1 + 8.12.4，见 `test/transport.test.mjs`）。宿主缺少兼容副本时：直连/回环请求降级为宿主 fetch（`delegated`），需要代理的请求以 `transport-unavailable` 失败，绝不静默回退直连。
+
 ```bash
 npm ci
 npm test
