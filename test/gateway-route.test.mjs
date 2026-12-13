@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { Controller } from '../lib/controller.js'
-import { loadModelsDev } from '../lib/models-dev.js'
+import { loadModelsDev } from '../lib/catalog/models-dev.js'
 
 const PIAI = 'llm-pi-ai'
 const GOOGLE_BASE = 'https://generativelanguage.googleapis.com/v1beta'

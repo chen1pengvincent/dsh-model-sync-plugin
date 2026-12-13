@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { Controller } from '../lib/controller.js'
-import { indexModelsDev } from '../lib/models-dev.js'
+import { indexModelsDev } from '../lib/catalog/models-dev.js'
 import { additionOp, buildModelsWrite, removalOp, restoreOp } from '../lib/plan.js'
 import { foreignProviderKeys } from '../lib/targets.js'
 import { format } from '../lib/verify.js'
@@ -1625,6 +1625,100 @@ test('installed-catalog values are host-sourced, fingerprinted, and go stale whe
     assert.equal(controller.store.data.metadata.records.google['gemini-x'].stale, true)
     const reviewed = controller.reviewModels(await controller.freshTarget('google', PIAI), ['gemini-x'])[0]
     assert.ok(reviewed.issues.some((issue) => issue.kind === 'absent'), 'stale rows are marked in the existing review data')
+
+    // A fresh official answer revalidates the row: staleness must not stick.
+    controller.store.data.checks = { google: { status: 'ok', catalog: [{ id: 'gemini-x', contextWindow: 111_000 }] } }
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI), { updated: 0, promoted: 0, adopted: 0 })
+    assert.equal(controller.store.data.metadata.records.google['gemini-x'].stale, false)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/* ─────────────── adversarial-review regressions ─────────────── */
+
+test('attaching a replacement projection disposes the old handle (M3)', async () => {
+  const { installCatalogVisibility } = await import('../lib/catalog-visibility.js')
+  const catalogs = {
+    first: { default: {}, routableProviders: ['a'], groups: [{ id: 'a', models: [{ id: 'a1' }] }], failures: [] },
+    second: { default: {}, routableProviders: ['b'], groups: [{ id: 'b', models: [{ id: 'b1' }] }], failures: [] },
+  }
+  const make = (value) => Object.create({ catalog: async () => value, typertRemote: { namespace: 'models', serviceKey: 'modelController' } })
+  const one = make(catalogs.first)
+  const two = make(catalogs.second)
+  const { controller, dir } = await controllerFor({ googleModels: [], modelController: one })
+  try {
+    const first = installCatalogVisibility({ service: one, whenLedgerReady: async () => undefined, hiddenPairs: () => [] })
+    controller.attachCatalogVisibility(first)
+    const second = installCatalogVisibility({ service: two, whenLedgerReady: async () => undefined, hiddenPairs: () => [] })
+    controller.attachCatalogVisibility(second)
+    assert.equal(first.state.reason, 'disposed', 'the old handle must be disposed on replacement')
+    assert.equal(controller.catalogVisibilityState().installed, true)
+    controller.ctx.get = (name) => (name === 'modelController' ? two : undefined)
+    const check = await controller.visibilityCheck()
+    assert.deepEqual(check.raw.groups.map((group) => group.id), ['b'], 'the read-only check uses the live handle')
+    second.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('hiding the last visible DeepSeek-account model is refused with a readable warning (M4)', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [] })
+  try {
+    const originalGet = controller.ctx.get
+    controller.ctx.get = (name) => {
+      if (name !== 'llm') return originalGet(name)
+      return {
+        listProviders: () => [{ id: 'deepseek-account', name: 'DeepSeek Account' }],
+        listModels: async () => [{ id: 'account-model-a' }, { id: 'account-model-b' }],
+      }
+    }
+    await assert.rejects(
+      () => controller.persistVisibility([
+        { provider: 'deepseek-account', id: 'account-model-a', visible: false },
+        { provider: 'deepseek-account', id: 'account-model-b', visible: false },
+      ]),
+      (error) => {
+        assert.equal(error.status, 409)
+        assert.match(error.publicMessage, /至少保留一个/)
+        return true
+      },
+    )
+    assert.deepEqual(controller.store.data.hiddenModels, [], 'a refused hiding changes nothing')
+    await controller.persistVisibility([{ provider: 'deepseek-account', id: 'account-model-a', visible: false }])
+    assert.deepEqual(controller.store.data.hiddenModels, [['deepseek-account', 'account-model-a']])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the apply path runs the preflight and reports skipped additions (M5)', async () => {
+  let calls = 0
+  const { controller, dir, writes } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    // The first lookup (candidateBlock) succeeds; the second (preflight) fails.
+    // If the preflight is not wired, the write happens and this test fails.
+    resolveModelInfo: async (_provider, id) => {
+      calls += 1
+      if (calls === 1) return { id }
+      throw new Error('UNKNOWN_MODEL')
+    },
+  })
+  try {
+    controller.store.data.checks = {
+      google: {
+        status: 'ok',
+        catalog: [{ id: 'gemini-4-argon' }],
+        added: [{ id: 'gemini-new', contextWindow: 1000, maxTokens: 100 }],
+      },
+    }
+    await assert.rejects(() => controller.apply({ provider: 'google', ids: ['gemini-new'], showInPicker: true, pickerChanges: [] }),
+      (error) => {
+        assert.match(error.publicMessage, /不能被宿主解析|待确认模型调用协议|需补充模型调用地址|待补上下文窗口和最大输出/)
+        return true
+      })
+    assert.equal(writes.length, 0, 'no settings write for a refused addition')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

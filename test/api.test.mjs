@@ -196,3 +196,23 @@ test('bili actions expose the public diagnostic view and action status only', as
     assert.doesNotMatch(JSON.stringify(response.json), /fixture-private/)
   }
 })
+
+test('an unreadable ledger answers a readable 503 instead of a 500 (B2)', async () => {
+  const ledgerError = Object.assign(new Error('EACCES'), {
+    code: 'LEDGER_UNREADABLE',
+    status: 503,
+    safe: true,
+    publicMessage: '账本无法读取（EACCES）。为保护你的隐藏选择与同步记录，本次不会写入任何状态。',
+  })
+  const controller = {
+    logger: { warn() {}, error() {} },
+    get ledgerReady() { return Promise.reject(ledgerError) },
+    async view() { throw new Error('must not be reached') },
+  }
+  const request = mount(controller)
+  const reply = await request('GET', '/model-sync/api/view')
+  assert.equal(reply.status, 503)
+  assert.equal(reply.json.ok, false)
+  assert.match(reply.json.error, /账本无法读取/)
+  assert.doesNotMatch(reply.json.error, /model-sync plugin failed/)
+})

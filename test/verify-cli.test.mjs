@@ -5,7 +5,7 @@ import { createServer } from 'node:http'
  * `lib/verify.js` is covered by pure-function tests, but the script is what the
  * acceptance list tells the user to run — and the first thing they run is on a
  * machine whose profile already has the four references written by
- * `scripts/install.mjs`. A criterion that only passes because of this author's
+ * `scripts/dev/install-local.mjs`. A criterion that only passes because of this author's
  * own home directory would be worthless, so this test builds a throwaway
  * `DSH_HOME` whose manifest points at *this* checkout and asserts both the
  * clean and the broken outcome.

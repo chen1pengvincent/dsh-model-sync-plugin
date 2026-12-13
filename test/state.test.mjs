@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -172,4 +172,39 @@ test('a v1 ledger migrates to v2 in place, keeps every choice and records the mi
   assert.equal(reloaded.version, 2)
   assert.equal(again.migratedFrom, undefined)
   assert.equal(reloaded.hiddenModels.length, 1)
+})
+
+
+test('an unreadable ledger is an error, not empty defaults, and the real file is untouched (B2)', async (t) => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const original = JSON.stringify({
+    version: 2,
+    hiddenModels: [['google', 'gemini-4-argon']],
+    ignored: { google: ['old'] },
+    metadata: { records: {}, logs: [], catalogProvenance: {} },
+  })
+  const file = join(path, 'state.json')
+  await writeFile(file, original, 'utf8')
+  await chmod(file, 0o000)
+  try {
+    const store = new Store(path)
+    await assert.rejects(() => store.load(), (error) => {
+      assert.equal(error.code, 'LEDGER_UNREADABLE')
+      assert.equal(error.status, 503)
+      assert.match(error.publicMessage, /账本无法读取/)
+      return true
+    })
+    // The boot self-check must never reach a save: Controller.start() awaits the
+    // ledger first, and no save may happen after a failed load.
+    const { Controller } = await import('../lib/controller.js')
+    let saves = 0
+    const controller = new Controller({ get: () => undefined, logger: { warn() {}, info() {}, error() {} } }, { dir: path })
+    controller.store.save = async () => { saves += 1 }
+    await assert.rejects(() => controller.start(), (error) => error.code === 'LEDGER_UNREADABLE')
+    assert.equal(saves, 0, 'a failed ledger read must never be followed by a save')
+  } finally {
+    await chmod(file, 0o600)
+    assert.equal(await readFile(file, 'utf8'), original, 'the ledger file is byte-identical')
+  }
 })

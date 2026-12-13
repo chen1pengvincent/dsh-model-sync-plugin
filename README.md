@@ -97,18 +97,25 @@
 
 ## 🚀 安装与快速上手
 
-### 安装方式
+### 安装方式（DSH 0.3.0+）
 
-桌面端使用 DSH 的插件管理，或从 GitHub 检出源码安装到已有的 Desktop profile。使用源码安装时，安装器将 profile 链接到当前目录，请将仓库放在长期保留的位置。
+4.0.0 只支持 **DSH 0.3.0 及以上**（`engines.dsh: ^0.3.0-rc.1`）。安装使用 DSH 自带的 plugin-manager 与本地 tarball，**不再使用 `link:` 链接安装，也不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`**（0.3.0 不读后者）。
 
 ```bash
-git clone https://github.com/chen1pengvincent/dsh-model-sync-plugin.git
-cd dsh-model-sync-plugin
-node scripts/install.mjs --profile desktop
-node scripts/install.mjs --profile desktop --apply
+# 1. 打包（使用 DSH 自带的 Node/pnpm，产物写入 .local-builds/tgz/）
+node scripts/dev/pack.mjs
+
+# 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.0.0-local.<stamp>.tgz
+#    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
+
+# 3. 重启 DSH 后核对
+node scripts/dev/verify-local.mjs --live
 ```
 
-第一条安装命令预览变更，第二条应用变更。正常重启 DSH 后，打开「设置 → 模型管理」。旧版用户可查阅[升级说明](./docs/upgrading-from-0.x.md)。
+安装/回滚前先 `node scripts/dev/snapshot-profile.mjs` 记录基线；回滚路径用 `node scripts/dev/rollback-local.mjs` 查看。完整脚本清单见 [docs/architecture.md](./docs/architecture.md) 与 [docs/DETAIL.md](./docs/DETAIL.md)。旧版用户可查阅[升级说明](./docs/upgrading-from-0.x.md)。
+
+发布渠道安装：在 DSH 的插件管理里填入 GitHub Release 的 tgz 地址即可（`plugin_manager action=install_bundle`）。
 
 ### 三步上手
 
@@ -157,7 +164,7 @@ export ELECTRON_RUN_AS_NODE=1
 "$DSH_APP/Contents/MacOS/DeepSeek Harness" scripts/verify.mjs --profile desktop
 ```
 
-`verify` 加上 `--url http://127.0.0.1:<宿主端口>` 可检查运行中的面板和供应商。原生 bili 测试在安装相应版本时启动隔离实例。验收时可从测试输出看到因缺少宿主或本机服务而跳过的项目。协议覆盖表、并发归属、持久化文件和恢复路径见[架构说明](./docs/architecture.md)。
+`verify` 加上 `--url http://127.0.0.1:<宿主端口>` 可检查运行中的面板和供应商。宿主的目录投影契约可用 `node scripts/contract-preflight.mjs`（或 `npm run contract`）在升级 DSH 后先跑一遍：它校验 `engines.dsh`、`models/catalog → modelController` 描述符与官方选择器的刷新事件。本地打包与传输矩阵分别用 `node scripts/dev/pack.mjs` 和 `node scripts/dev/matrix.mjs`。原生 bili 测试在安装相应版本时启动隔离实例。验收时可从测试输出看到因缺少宿主或本机服务而跳过的项目。协议覆盖表、并发归属、持久化文件和恢复路径见[架构说明](./docs/architecture.md)。
 
 ---
 

@@ -14,13 +14,19 @@ async function json(path) {
   return JSON.parse(await readFile(new URL(path, ROOT), 'utf8'))
 }
 
-test('locale dictionaries export the plugin-manager meta fields', async () => {
+test('locale dictionaries export the plugin-manager meta fields and a Markdown detail path', async () => {
   for (const name of ['locale/zh.json', 'locale/en.json']) {
     const value = await json(name)
     assert.equal(typeof value.meta?.title, 'string')
     assert.equal(typeof value.meta?.description, 'string')
-    assert.equal(typeof value.meta?.detail, 'string')
     assert.ok(value.meta.title.length > 0, `${name} title`)
+    // DSH's manifest validator requires meta.detail to name a relative
+    // Markdown file (a sentence is rejected as "must name a Markdown file").
+    assert.match(value.meta?.detail ?? '', /^docs\/[^/]+\.md$/)
+  }
+  for (const detail of [(await json('locale/en.json')).meta.detail, (await json('locale/zh.json')).meta.detail]) {
+    const text = await readFile(new URL(detail, ROOT), 'utf8')
+    assert.match(text, /DSH 0\.3\.0/)
   }
 })
 

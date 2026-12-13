@@ -11,7 +11,7 @@ import {
   metadataFor,
   modelsDevProvider,
   reasoningEffortsFromOptions,
-} from '../lib/models-dev.js'
+} from '../lib/catalog/models-dev.js'
 
 const payload = {
   google: {
@@ -171,7 +171,7 @@ test('an empty cached payload is ignored and never suppresses the network', asyn
   const dir = await mkdtemp(join(tmpdir(), 'models-dev-test-'))
   const cachePath = join(dir, 'models.dev.json')
   try {
-    const { writeModelsDevCache } = await import('../lib/models-dev.js')
+    const { writeModelsDevCache } = await import('../lib/catalog/models-dev.js')
     await writeModelsDevCache(cachePath, {}, 5_000)
     let calls = 0
     const result = await loadModelsDev({
@@ -191,7 +191,7 @@ test('an empty live payload is an error and does not poison a good cache', async
   const dir = await mkdtemp(join(tmpdir(), 'models-dev-test-'))
   const cachePath = join(dir, 'models.dev.json')
   try {
-    const { writeModelsDevCache } = await import('../lib/models-dev.js')
+    const { writeModelsDevCache } = await import('../lib/catalog/models-dev.js')
     await writeModelsDevCache(cachePath, payload, 1_000)
     const rejected = await loadModelsDev({
       cachePath, force: true, fetch: async () => ({

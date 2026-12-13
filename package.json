@@ -23,8 +23,8 @@
     "scripts"
   ],
   "scripts": {
-    "test": "node --test",
-    "test:matrix": "node scripts/dev/test-matrix.mjs --plugin model-sync --undici 7.30.1,8.12.4 --boot-graph",
+    "test": "node --test test/*.test.mjs",
+    "test:matrix": "node scripts/dev/matrix.mjs --undici 7.30.1,8.12.4 --boot-graph",
     "dev:pack": "node scripts/dev/pack.mjs --plugin .",
     "dev:verify": "node scripts/dev/verify-local.mjs --live",
     "contract": "node scripts/contract-preflight.mjs",

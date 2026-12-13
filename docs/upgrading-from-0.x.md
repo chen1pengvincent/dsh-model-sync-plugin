@@ -1,4 +1,4 @@
-# 从 0.x 升级到 2.0
+# 从 0.x / 3.x 升级到 4.0（DSH 0.3.0）
 
 2.0 是重写，不是迭代。先读这一页能省掉四个坑。
 
@@ -7,7 +7,7 @@
 **配置不需要你动，面板换了一个，账本换了地址。**
 
 - 你已有的 provider 配置（地址、密钥、headers）**2.0 一个字节都不改**。
-- 2.0 的账本在 `<profile>/model-sync/`（`version: 1`）。旧版的账本会被改名成 `model-sync.legacy-<时间>` 保留在原地，不会被当成新版读取。
+- 账本在 `<profile>/model-sync/`（4.0.0 为 `version: 2`；v1 会在首次启动时自动迁移并保留全部选择）。旧版（0.x）的账本会被改名成 `model-sync.legacy-<时间>` 保留在原地。
 - 面板从「另一个位置」搬到 **设置 → 模型管理**。检查上游后，勾选要显示的模型并保存。
 
 ## 四步
@@ -19,7 +19,7 @@ node scripts/dev/pack.mjs                            # 打包到 .local-builds/t
 node scripts/dev/install-local.mjs --tarball <abs tgz>   # 打印 plugin_manager 调用
 ```
 
-装完**重启 DSH**。旧状态目录自动让位，四次引用一次写齐（少写 `pnpm.overrides` 的后果不是「不生效」，而是下次 `pnpm install` 悄悄退回旧版）。
+装完**重启 DSH**。不再有 link 依赖、`pnpm.overrides` 或 `dsh.desktop.generationProjection` 需要维护：tarball 是自包含快照，plugin-manager 负责依赖与 bundle 登记。
 
 ### 2. 看一眼面板
 
@@ -57,11 +57,11 @@ node scripts/dev/install-local.mjs --tarball <abs tgz>   # 打印 plugin_manager
 
 ```sh
 node scripts/dev/rollback-local.mjs       # 打印回滚路径（快照/发布版）
+node scripts/dev/snapshot-profile.mjs     # 必要时先记录当前基线
 node scripts/dev/restart-app.sh           # 安装或回滚后重启 DSH
-node scripts/rollback.mjs --restore-state # 额外把旧版状态目录换回来
 ```
 
-它只还原三处引用与符号链，不整份覆盖 manifest（那会删掉你备份之后装的其它插件），执行前自己留一份备份，所以回滚也可逆。
+3.2.0 无法安装到 DSH 0.3.0-rc.1（`engines.dsh` 排除 0.3.x），所以 model-sync 从本地 tarball 回滚的保底路径是**冷恢复**：退出应用后用基线里的 `profile/` 整目录恢复，再重新打开。快速路径 `remove_bundle` + 重新 `install_bundle` 只适用于旧版本仍在当前 DSH 可安装范围内的插件；回滚前不要删除 `.local-builds/`（profile 里可能仍有指向它的 `file:` 依赖）。
 
 ## 常见问题
 

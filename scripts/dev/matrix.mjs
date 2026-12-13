@@ -5,7 +5,7 @@
  * The work tree's `node_modules/undici` symlinks into the live profile, so a
  * variant run stages a copy under `/tmp` and swaps only that one dependency.
  *
- * Usage: node scripts/dev/test-matrix.mjs [--undici 7.30.1,8.12.4] [--boot-graph] [--json]
+ * Usage: node scripts/dev/matrix.mjs [--undici 7.30.1,8.12.4] [--boot-graph] [--json]
  */
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'

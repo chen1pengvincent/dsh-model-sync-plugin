@@ -140,3 +140,22 @@ test('the caller still gets every catalog field after the projection', { skip },
     handle.dispose()
   }
 })
+
+test('a replaced model-controller service gets a fresh decoration (M3)', { skip }, async () => {
+  const first = await buildApp()
+  const one = installCatalogVisibility({ service: first.service, whenLedgerReady: async () => undefined, hiddenPairs: () => [['alpha', 'a2']] })
+  assert.equal(one.state.reason, 'active')
+  one.dispose()
+  // Cordis replaces the whole service instance on reload; the new one must
+  // decorate, filter and restore independently of the old handle.
+  const second = await buildApp()
+  const two = installCatalogVisibility({ service: second.service, whenLedgerReady: async () => undefined, hiddenPairs: () => [['alpha', 'a2']] })
+  try {
+    assert.equal(two.state.reason, 'active')
+    const shown = await second.caller().catalog()
+    assert.deepEqual(shown.groups[0].models.map((model) => model.id), ['a1'])
+  } finally {
+    two.dispose()
+  }
+  assert.equal(Object.getOwnPropertyDescriptor(second.service, 'catalog'), undefined)
+})

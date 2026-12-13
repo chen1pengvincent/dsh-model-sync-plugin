@@ -68,7 +68,7 @@ function exists(path) {
 
 const USAGE = `用法: node scripts/verify.mjs [--url http://127.0.0.1:PORT] [--profile desktop] [--json]
 
-  不带 --url 时只检查磁盘上的安装（四处引用、账本、bili 里的代理键）。
+  不带 --url 时只检查磁盘上的安装（profile 引用、账本、bili 里的代理键）。
   带 --url 时再去问运行中的宿主，检查面板看到的数据是否自洽。`
 
 async function main() {

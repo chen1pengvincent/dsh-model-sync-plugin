@@ -11,7 +11,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { readListing } from '../lib/discovery.js'
+import { createServer } from 'node:http'
+
+import { listModels, readListing } from '../lib/discovery.js'
 
 test('modalities.input and capabilities.reasoning.effort are parsed', () => {
   const [model] = readListing({
@@ -59,4 +61,31 @@ test('non-chat rows are filtered by type and capabilities', () => {
 test('a modalities.output without text is not a chat model', () => {
   const models = readListing({ data: [{ id: 'img', modalities: { input: ['text'], output: ['image'] } }] })
   assert.deepEqual(models, [])
+})
+
+
+test('Anthropic listModels end-to-end: type:"model" rows survive discovery (B1)', async (t) => {
+  // Anthropic's Models API always answers `type:"model"`; the old whitelist
+  // treated that as non-chat and reported every anthropic-messages route as a
+  // failed check. This runs the real HTTP path against a local server.
+  const bodies = []
+  const server = createServer((request, response) => {
+    bodies.push({ url: request.url, headers: request.headers })
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({
+      data: [
+        { type: 'model', id: 'claude-sonnet-4-5', display_name: 'Claude Sonnet 4.5', created_at: '2026-09-29T00:00:00Z' },
+        { type: 'model', id: 'claude-opus-5', display_name: 'Claude Opus 5' },
+      ],
+      has_more: false,
+    }))
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const baseURL = `http://127.0.0.1:${server.address().port}`
+  const result = await listModels({ baseURL, candidates: ['anthropic-messages'], apiKey: 'fixture-key' })
+  assert.deepEqual(result.models.map((model) => model.id), ['claude-sonnet-4-5', 'claude-opus-5'])
+  assert.equal(result.api, 'anthropic-messages')
+  assert.equal(bodies[0].url, '/v1/models?limit=1000')
+  assert.equal(bodies[0].headers['x-api-key'], 'fixture-key')
 })
