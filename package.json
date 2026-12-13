@@ -1,6 +1,6 @@
 {
   "name": "dsh-model-sync",
-  "version": "3.2.0",
+  "version": "4.0.0",
   "private": true,
   "description": "DSH (DeepSeek Harness) 模型目录自动同步与管理插件：自动发现已配置厂商的新模型、核对上下文窗口/最大输出/多模态/推理档位参数、勾选对话下拉框可见模型，并提供本地协议转换网关与系统代理路由。Auto-discover upstream LLM catalogs, verify model metadata (contextWindow, maxTokens, modalities, reasoning efforts), and manage model selector visibility without adding extra provider keys.",
   "type": "module",
@@ -8,10 +8,15 @@
   "exports": {
     ".": "./lib/index.js",
     "./client": "./lib/client.js",
+    "./locale/en.json": "./locale/en.json",
+    "./locale/zh.json": "./locale/zh.json",
+    "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "lib",
+    "locale",
+    "icon.svg",
     "cordis.patch.yml",
     "README.md",
     "docs",
@@ -19,6 +24,10 @@
   ],
   "scripts": {
     "test": "node --test",
+    "test:matrix": "node scripts/dev/test-matrix.mjs --plugin model-sync --undici 7.30.1,8.12.4 --boot-graph",
+    "dev:pack": "node scripts/dev/pack.mjs --plugin .",
+    "dev:verify": "node scripts/dev/verify-local.mjs --live",
+    "contract": "node scripts/contract-preflight.mjs",
     "live": "node scripts/live-discovery.mjs",
     "boot-graph": "node scripts/boot-graph.mjs",
     "verify": "node scripts/verify.mjs",
@@ -75,7 +84,7 @@
   ],
   "license": "MIT",
   "engines": {
-    "dsh": ">=0.2.2-rc.1 <0.3.0-0"
+    "dsh": "^0.3.0-rc.1"
   },
   "dsh": {
     "client": {

@@ -1,5 +1,17 @@
 # 版本记录
 
+## 4.0.0 — 2026-12-13
+
+- **仅支持 DSH 0.3.0+**：`engines.dsh` 改为 `^0.3.0-rc.1`。DSH 0.2.x 用户请继续使用 3.2.0。
+- **对话下拉框隐藏模型改用宿主目录投影**：插件在宿主侧对 `ctx.modelController.catalog()` 做可撤销的投影，隐藏账本中的模型；不再复制、改写或锁定官方模型选择器，也不再需要重启 DSH 才能生效。面板始终可用，并在能力受限时就地说明原因。
+- 删除选择器覆盖层（`scripts/selector-overlay.mjs`）、全局可见性 ABI（`__dshModelSyncHidden` / `dsh-model-sync:visibility`）、`integrated` 标志与 `generationProjection` 安装/回滚逻辑及相应自查提示。
+- 修复模型清单被宿主目录拒绝时返回 500 的问题：识别 pi-ai 1.9 的拒绝信息，写入前用 `llm.resolveModelInfo`/`llm.listModels` 预检并过滤宿主无法解析的条目，被跳过的模型在面板原消息区列出；已知校验失败映射为 409/400。
+- 修复元数据来源判定：内置目录不再为“目录已不再列出的模型 id”提供官方结论；账本记录目录来源与指纹，过期条目在既有“待确认模型信息”中标记。
+- 修复上游目录解析：支持 `modalities.input`、`capabilities.reasoning.effort`、`api.*.base_url`，按 `type`/能力过滤非对话模型。
+- 用 `getProjections` 替代 `sessionProjections.snapshot`（保留旧接口回退）。
+- 新增插件管理展示元数据（`locale/en.json`、`locale/zh.json`、`icon.svg`、`docs/DETAIL.md`），客户端通过 `ctx.locale.register/bind` 注册中英文字典并以内置中文为默认回退。
+- 重组宿主代码为清晰分层（入口/组合根、状态与迁移、设置适配、目录/元数据、发现、应用/计划、可见性投影、网关、API、自查、错误分类），并新增 `scripts/dev/` 本地打包与验证脚本。
+
 ## 3.2.0 — 2026-12-02
 
 - 支持的 HTTP/SSE 聊天和模型目录按请求读取当前代理及绕过规则。采用新连接跟随同端口节点切换，保留在途流。无法建立已声明的代理时返回具体错误。普通聊天独立于 bili 和代理软件控制器。
