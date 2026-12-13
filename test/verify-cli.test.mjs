@@ -25,7 +25,6 @@ import { promisify } from 'node:util'
 const run = promisify(execFile)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE = 'dsh-model-sync'
-const GENERATION = 'dsh-model-sync+1.0.0+0ccf72b04dc5'
 
 /** A profile shaped exactly like the one `scripts/install.mjs --apply` leaves. */
 function manifest(options = {}) {
@@ -35,7 +34,6 @@ function manifest(options = {}) {
     pnpm: { overrides: { [PACKAGE]: `link:${ROOT}` } },
     dsh: {
       profile: { bundles: options.bundles === false ? [] : [PACKAGE] },
-      desktop: { generationProjection: { plugins: { [PACKAGE]: { generationId: GENERATION, visibleVersion: '1.0.0', previousOverride: { present: false } } } } },
     },
   }
 }
@@ -71,13 +69,16 @@ async function verify(dir, extra = {}, args = []) {
   }
 }
 
-test('an installed profile passes, and the verdict names the generation it found', async () => {
+test('an installed profile passes, and the verdict names the references it found', async () => {
   const dir = await home()
   try {
     const result = await verify(dir)
     assert.equal(result.code, 0, result.out)
     assert.ok(result.out.includes('✅'), result.out)
-    assert.ok(result.out.includes(GENERATION), 'the verdict has to say which generation is installed')
+    // The dead desktop `generationProjection` row is no longer inspected or
+    // warned about: DSH 0.3.0 does not read it, so a warning about it would be
+    // a permanent false alarm.
+    assert.doesNotMatch(result.out, /generation/i)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

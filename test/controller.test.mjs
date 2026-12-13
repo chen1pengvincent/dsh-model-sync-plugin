@@ -121,6 +121,7 @@ function harness(options = {}) {
       if (name === 'profileContext') return { dir: options.profileDir }
       if (name === 'sessions') return options.sessions
       if (name === 'sessionProjections') return options.sessionProjections
+      if (name === 'modelController') return options.modelController
       return undefined
     },
     logger: { warn() {}, info() {}, error() {} },
@@ -434,6 +435,7 @@ async function controllerFor(options = {}) {
     egress: { dir },
     logger: fake.ctx.logger,
     bili: options.bili ?? { locate: () => undefined },
+    onVisibilityChanged: options.onVisibilityChanged,
   })
   await controller.store.load()
   return { ...fake, controller, dir }
@@ -1492,5 +1494,106 @@ test('invalid panel settings preserve profile preferences and owned routing reco
   ]) {
     await assert.rejects(controller.settings(patch), { status: 400 })
     assert.deepEqual(controller.store.data, before)
+  }
+})
+
+/* ─────────────── catalog projection (design D1a, T3) ─────────────── */
+
+test('a successful visibility save asks open selectors to reload the catalog', async () => {
+  const touched = []
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    onVisibilityChanged: async (providers) => { touched.push([...providers]) },
+  })
+  try {
+    const hidden = await controller.persistVisibility([
+      { provider: 'google', id: 'gemini-4-argon', visible: false },
+      { provider: 'google', id: 'gemini-4-neon', visible: false },
+    ])
+    assert.deepEqual(hidden, [['google', 'gemini-4-argon'], ['google', 'gemini-4-neon']])
+    assert.deepEqual(touched, [['google']], 'one refresh per touched provider, not per pair')
+    assert.deepEqual(controller.store.data.hiddenModels, hidden)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('a failed visibility save does not emit the refresh and restores the ledger', async () => {
+  const touched = []
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    onVisibilityChanged: async (providers) => { touched.push(providers) },
+  })
+  try {
+    controller.store.save = async () => { throw new Error('disk full') }
+    await assert.rejects(() => controller.persistVisibility([{ provider: 'google', id: 'gemini-4-argon', visible: false }]), /disk full/)
+    assert.deepEqual(touched, [])
+    assert.deepEqual(controller.store.data.hiddenModels, [])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('ledgerReady is durable: the same promise resolves once and stays', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [] })
+  try {
+    const first = controller.ledgerReady
+    assert.ok(first instanceof Promise)
+    await first
+    assert.equal(controller.ledgerReady, first, 'the catalog projection can await it for the whole activation')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('visibilityCheck compares the raw catalog with the projected one', async () => {
+  const { installCatalogVisibility } = await import('../lib/catalog-visibility.js')
+  const raw = {
+    default: { provider: 'google', model: 'gemini-4-argon' },
+    routableProviders: ['google'],
+    groups: [{ id: 'google', name: 'Google', models: [{ id: 'gemini-4-argon' }, { id: 'gemini-4-neon' }] }],
+    failures: [],
+  }
+  const service = Object.create({
+    catalog: async () => raw,
+    typertRemote: { namespace: 'models', serviceKey: 'modelController' },
+  })
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    modelController: service,
+  })
+  try {
+    controller.store.data.hiddenModels = [['google', 'gemini-4-neon']]
+    const handle = installCatalogVisibility({
+      service,
+      whenLedgerReady: () => controller.ledgerReady,
+      hiddenPairs: () => controller.visibility(),
+    })
+    controller.attachCatalogVisibility(handle)
+    const check = await controller.visibilityCheck()
+    assert.equal(check.ok, true)
+    assert.equal(check.filter.installed, true)
+    assert.deepEqual(check.hidden, [['google', 'gemini-4-neon']])
+    assert.deepEqual(check.raw.groups[0].models, ['gemini-4-argon', 'gemini-4-neon'])
+    assert.deepEqual(check.shown.groups[0].models, ['gemini-4-argon'])
+    assert.deepEqual(controller.store.data.hiddenModels, [['google', 'gemini-4-neon']], 'read-only')
+    handle.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('the panel view reports the projection state, and an inactive filter is a warning not a failure', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    controller.store.data.hiddenModels = [['google', 'gemini-4-argon']]
+    const view = await controller.view()
+    assert.equal(view.visibilityFilter.installed, false)
+    assert.match(view.visibilityFilter.text, /未生效|尚未/)
+    const verdict = await controller.selfCheck({ offline: true })
+    assert.equal(verdict.ok, true, 'an inactive display filter must not be a failure')
+    assert.ok(verdict.warnings.some((row) => row.message.includes('对话下拉框过滤未生效')))
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

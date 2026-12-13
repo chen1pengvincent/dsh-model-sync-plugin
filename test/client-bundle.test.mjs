@@ -104,7 +104,9 @@ test('the factory only needs react, and returns a module with apply/inject', asy
   assert.equal(typeof module.apply, 'function')
   // The bundle runs in a separate VM realm, so the array has that realm's
   // prototype; compare contents, not identity.
-  assert.deepEqual(Array.from(module.inject), ['slots'])
+  // `locale` is injected too: the bundle registers its dictionaries through the
+  // client locale service and falls back to the built-in Chinese dictionary.
+  assert.deepEqual(Array.from(module.inject), ['slots', 'locale'])
 })
 
 test('apply registers exactly one settings section and nothing else', async () => {

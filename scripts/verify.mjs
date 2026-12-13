@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import { locate, readConfigFile } from '../lib/bili.js'
 import { requestJson } from '../lib/http.js'
-import { format, inspectFiles, inspectView, merge } from '../lib/verify.js'
+import { format, inspectFiles, inspectView, inspectVisibility, merge } from '../lib/verify.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, '..')
@@ -138,6 +138,19 @@ async function main() {
         })
       } else {
         verdict = merge(verdict, inspectView(reply.json?.view))
+        if (Array.isArray(reply.json?.view?.hidden) && reply.json.view.hidden.length > 0) {
+          try {
+            const checked = await requestJson({ url: `${url}/model-sync/api/visibility-check`, timeoutMs: 8000, proxy: undefined })
+            verdict = merge(verdict, inspectVisibility(checked.status === 200 ? checked.json : undefined))
+          } catch (error) {
+            verdict = merge(verdict, {
+              ok: false,
+              failures: [{ area: 'providers', message: `读取目录过滤检查失败：${error instanceof Error ? error.message : String(error)}` }],
+              warnings: [],
+              notes: [],
+            })
+          }
+        }
       }
     } catch (error) {
       verdict = merge(verdict, {
