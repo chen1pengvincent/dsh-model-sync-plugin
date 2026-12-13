@@ -44,7 +44,7 @@
 | `<profile>/model-sync/models.dev.json` | 原始公共目录和获取时间。有效刷新成功后写入新缓存，刷新失败可继续显示旧数据的时间和状态。 |
 | `~/.dsh/model-sync/` | Desktop 和 Web 共用的出网账本与锁。测试通过 `DSH_MODEL_SYNC_EGRESS_DIR` 指向临时目录。 |
 
-`lib/install.js` 与 `lib/rollback.js` 管理 profile 引用、generation 和链接。旧 profile、多个 profile 共享 generation 以及本地已有凭证都是当前支持的输入，不能因为新装路径更简单就删掉对应保护。
+安装/回滚改用宿主自带的打包与 plugin-manager 流程（`scripts/dev/pack.mjs`、`scripts/dev/install-local.mjs`、`scripts/dev/rollback-local.mjs`、`scripts/dev/snapshot-profile.mjs`）。旧的 link+generation 安装脚本（`scripts/install.mjs`/`scripts/rollback.mjs` 及 `dsh.desktop.generationProjection` 读写）已删除：DSH 0.3.0 不读取该字段，继续写入只会制造死配置。
 
 ## 本次重构的依据
 

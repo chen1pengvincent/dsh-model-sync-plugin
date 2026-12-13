@@ -15,8 +15,8 @@
 ### 1. 装
 
 ```sh
-node scripts/install.mjs --profile desktop           # 干跑，先看清楚它要改哪四处
-node scripts/install.mjs --profile desktop --apply
+node scripts/dev/pack.mjs                            # 打包到 .local-builds/tgz（不再使用 link 安装）
+node scripts/dev/install-local.mjs --tarball <abs tgz>   # 打印 plugin_manager 调用
 ```
 
 装完**重启 DSH**。旧状态目录自动让位，四次引用一次写齐（少写 `pnpm.overrides` 的后果不是「不生效」，而是下次 `pnpm install` 悄悄退回旧版）。
@@ -56,8 +56,8 @@ node scripts/install.mjs --profile desktop --apply
 ## 回滚
 
 ```sh
-node scripts/rollback.mjs                 # 干跑：要还原哪三处、挑哪份备份
-node scripts/rollback.mjs --apply         # 执行（之后重启 DSH）
+node scripts/dev/rollback-local.mjs       # 打印回滚路径（快照/发布版）
+node scripts/dev/restart-app.sh           # 安装或回滚后重启 DSH
 node scripts/rollback.mjs --restore-state # 额外把旧版状态目录换回来
 ```
 

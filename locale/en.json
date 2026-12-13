@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model Sync",
+    "description": "Auto-discover upstream model catalogs, calibrate context window / max tokens / modalities / reasoning efforts, and curate chat-selector visibility.",
+    "detail": "Edits only the model list of routes you already configured — it never creates a provider key — and snapshots before every write. Selector hiding is a host-side catalog projection; no DSH restart is required."
+  }
+}
