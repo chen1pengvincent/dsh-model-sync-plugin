@@ -19,8 +19,9 @@
     "icon.svg",
     "cordis.patch.yml",
     "README.md",
+    "CHANGELOG.md",
     "docs",
-    "scripts/*.mjs"
+    "LICENSE"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",

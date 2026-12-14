@@ -197,3 +197,11 @@ test('legacy self-check corrections preserve untruncated findings, original note
   assert.doesNotMatch(hidden.text, /拒绝了写进去/)
   assert.match(hidden.text, /❌ 9 个问题需要处理/)
 })
+
+test('MH-03: a route left pointing at a dead local gateway is a failure, not a warning', () => {
+  const view = healthyView()
+  view.gateway.orphans = [{ provider: 'google', baseURL: 'http://127.0.0.1:41234/g/google' }]
+  const verdict = inspectView(view)
+  assert.equal(verdict.ok, false)
+  assert.ok(verdict.failures.some((row) => row.area === 'gateway' && /本地网关/.test(row.message)))
+})

@@ -9,9 +9,10 @@
  * Lookup order:
  *
  *   1. `$DSH_ASAR_DIR` — wherever you extracted it
- *   2. `<plugin>/../.analysis-model-sync/asar` — the layout this plugin was
+ *   2. the running Electron app's `app.asar` (when run through Electron-as-node)
+ *   3. `<plugin>/../.analysis-model-sync/asar` — the layout this plugin was
  *      developed in (payload kept beside the source tree)
- *   3. `<plugin>/.asar` — the layout a published checkout gets: extract
+ *   4. `<plugin>/.asar` — the layout a published checkout gets: extract
  *      `app.asar` into `.asar/` inside the repository
  *
  * Returning a path that does not exist is deliberate: every caller treats a
@@ -29,6 +30,9 @@ export function asarRoot() {
   const configured = typeof process.env.DSH_ASAR_DIR === 'string' ? process.env.DSH_ASAR_DIR.trim() : ''
   const candidates = [
     ...(configured.length > 0 ? [resolve(configured)] : []),
+    ...(typeof process.resourcesPath === 'string' && process.resourcesPath.length > 0
+      ? [join(process.resourcesPath, 'app.asar')]
+      : []),
     join(PLUGIN_ROOT, '..', '.analysis-model-sync', 'asar'),
     join(PLUGIN_ROOT, '.asar'),
   ]

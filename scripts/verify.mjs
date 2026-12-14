@@ -10,7 +10,7 @@
  * Exit codes: 0 clean, 1 problems found, 2 could not inspect (missing profile).
  */
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -90,6 +90,12 @@ async function main() {
   const manifest = readJson(manifestPath)
   const statePath = join(profileDir, 'model-sync', 'state.json')
   const state = readJson(statePath)
+  let snapshots = []
+  try {
+    snapshots = readdirSync(join(profileDir, 'model-sync', 'snapshots')).filter((name) => name.endsWith('.json'))
+  } catch {
+    snapshots = []
+  }
   /** @type {any} */
   let lane
   /** @type {string | undefined} */
@@ -113,7 +119,15 @@ async function main() {
   // A disk-only check cannot identify a legacy declaration by its port:
   // the current listener may load another file with --config.
   const sameConfig = typeof lanePath === 'string' && state?.bili?.configIdentity === lanePath
-  let verdict = inspectFiles({ manifest, state, lane, sameConfig, source: SOURCE, packageName: PACKAGE, activationError })
+  let verdict = inspectFiles({
+    manifest,
+    state: state === undefined ? undefined : { ...state, snapshots },
+    lane,
+    sameConfig,
+    source: SOURCE,
+    packageName: PACKAGE,
+    activationError,
+  })
 
   const url = typeof args['url'] === 'string' ? args['url'].replace(/\/+$/, '') : undefined
   if (url !== undefined) {

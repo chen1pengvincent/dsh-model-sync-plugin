@@ -35,6 +35,7 @@ function harness(options = {}) {
           apiKeyEnv: 'GOOGLE_API_KEY',
           baseURL: GOOGLE_BASE,
           ...(options.googleModels === undefined ? {} : { models: options.googleModels }),
+          ...(options.googleProfile ?? {}),
         },
         ...(options.extraProviders ?? {}),
       },
@@ -62,7 +63,12 @@ function harness(options = {}) {
 
   const settings = {
     describe() {
-      return Object.entries(document).map(([ns, value]) => ({ ns, value: structuredClone(value), revision: revisions[ns] }))
+      return Object.entries(document).map(([ns, value]) => ({
+        ns,
+        value: structuredClone(value),
+        revision: revisions[ns],
+        ...(options.userLayers?.[ns] === undefined ? {} : { user: structuredClone(options.userLayers[ns]) }),
+      }))
     },
     async mutate(ns, ops, expectedRevision) {
       writes.push({ ns, ops, revision: expectedRevision })
@@ -367,13 +373,13 @@ test('refreshing legacy review evidence recognizes complete provider facts witho
   }
 })
 
-test('review saves a model in one write, records five modalities and preserves the host schema', async () => {
+test('review saves a model in one write, records only host-supported modalities and preserves the host schema', async () => {
   const model = { id: 'model-one', contextWindow: 10000, maxTokens: 4000, input: ['text'] }
   const { controller, document, dir, writes } = await controllerFor({ googleModels: [model, { id: 'neighbor' }] })
   try {
     const { review } = await controller.view()
     const before = review.models.find((row) => row.id === model.id)
-    const input = ['text', 'image', 'audio', 'video', 'pdf']
+    const input = ['text', 'image']
     const changes = { maxTokens: { value: 6000 }, input: { value: input } }
     const saved = await controller.saveReview({ ...before, changes })
     assert.equal(writes.length, 1)
@@ -383,6 +389,16 @@ test('review saves a model in one write, records five modalities and preserves t
     assert.deepEqual(saved.review.history.find((row) => row.field === 'input').to, input)
     await assert.rejects(() => controller.saveReview({ ...before, changes }), /已变化/)
     const after = saved.review.models.find((row) => row.id === model.id)
+    // DSH 0.3 can only store text/image: audio/video/pdf must be refused, not
+    // silently dropped while the ledger (and UI) claims the value was saved.
+    for (const unsupported of [['text', 'audio'], ['text', 'video'], ['application/pdf'], ['audio']]) {
+      await assert.rejects(
+        () => controller.saveReview({ ...after, changes: { input: { value: unsupported } } }),
+        /只支持 text 与 image/,
+      )
+    }
+    assert.equal(writes.length, 1, 'refused modalities must not reach settings')
+    assert.deepEqual((await controller.view()).review.models.find((row) => row.id === model.id).fields.input.value, ['text', 'image'])
     await assert.rejects(() => controller.saveReview({ ...after, changes: { input: { value: ['unknown'] } } }), /请检查/)
     assert.equal(writes.length, 1)
   } finally {
@@ -1761,6 +1777,8 @@ test('a v1→v2 ledger migration is an informational note, not a self-check fail
     // The boot self-check stored for the panel agrees: no red row on upgrade.
     assert.equal(controller.store.data.selfCheck?.ok, true, JSON.stringify(controller.store.data.selfCheck?.failures))
     assert.ok(!(controller.store.data.selfCheck?.failures ?? []).some((row) => row.area === 'state'))
+    assert.equal((controller.store.data.selfCheck?.text?.match(/账本提示/g) ?? []).length, 1, 'the notice is printed once')
+    assert.doesNotMatch(controller.store.data.selfCheck?.text ?? '', /账本里有 1 条提示/)
 
     // A genuine unreadable ledger must still fail loudly. (The live host answers
     // a 503 instead of a view; this pins the verifier side of that contract.)
@@ -1801,6 +1819,450 @@ test('a specific post-write refusal keeps its message through apply (MINOR1)', a
       controller.persistVisibility = original
     }
     assert.equal(JSON.stringify(document[PIAI]), before, 'the model list was rolled back')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/* ─────────────── adversarial-review fixes (MH-01 … MH-13) ─────────────── */
+
+test('MH-01: route-level defaults let apply add a model whose listing omits capacities', async () => {
+  const { controller, document, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    googleProfile: { api: 'openai-completions', defaultContextWindow: 200_000, defaultMaxTokens: 8_000 },
+    resolveModelInfo: async () => { throw new Error('UNKNOWN_MODEL') },
+  })
+  try {
+    controller.nativeCatalog = async () => []
+    controller.store.data.checks = {
+      google: { status: 'ok', at: Date.now(), catalog: [{ id: 'gemini-4-argon' }], added: [{ id: 'gemini-new' }] },
+    }
+    // The upstream listing reported no context/output sizes; the route carries
+    // 200k/8k defaults, exactly like every pi-ai route in the real host.
+    const result = await controller.apply({ provider: 'google', ids: ['gemini-new'], removeIds: [], showInPicker: true, pickerChanges: [] })
+    assert.deepEqual(result.written, ['gemini-new'])
+    assert.deepEqual(document[PIAI].providers.google.models, [{ id: 'gemini-4-argon' }, { id: 'gemini-new' }])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-01: without either model or route capacities the addition is still refused', async () => {
+  const { controller, document, dir, writes } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    googleProfile: { api: 'openai-completions' },
+    resolveModelInfo: async () => { throw new Error('UNKNOWN_MODEL') },
+  })
+  try {
+    controller.nativeCatalog = async () => []
+    controller.store.data.checks = {
+      google: { status: 'ok', at: Date.now(), catalog: [{ id: 'gemini-4-argon' }], added: [{ id: 'gemini-new' }] },
+    }
+    await assert.rejects(
+      () => controller.apply({ provider: 'google', ids: ['gemini-new'], removeIds: [], showInPicker: true, pickerChanges: [] }),
+      /待补上下文窗口和最大输出|不能被宿主解析/,
+    )
+    assert.equal(writes.length, 0)
+    assert.deepEqual(document[PIAI].providers.google.models, [{ id: 'gemini-4-argon' }])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-06: DeepSeek built-in default catalog is not materialized by metadata auto-fill', async () => {
+  const defaults = [{ id: 'deepseek-flash', name: 'Flash', contextWindow: 1_000, maxTokens: 100 }]
+  const { controller, document, writes, dir } = await controllerFor({
+    deepseek: { models: defaults },
+    // Real harness descriptor: `user` exists but states no models.
+    userLayers: { [DEEPSEEK]: {} },
+    googleModels: [],
+  })
+  try {
+    const target = await controller.freshTarget('deepseek-official', DEEPSEEK)
+    assert.equal(target.explicitModels, false, 'the schema default is inherited, not stated by the user')
+    assert.equal(target.modelEntries, undefined)
+    controller.store.data.checks['deepseek-official'] = {
+      status: 'ok', at: Date.now(), routeIdentity: controller.listingRoute(target).identity,
+      catalog: [{ id: 'deepseek-flash', contextWindow: 1_000, maxTokens: 100, input: ['text'] }],
+      reviewFacts: { 'deepseek-flash': { contextWindow: 1_000, maxTokens: 100, input: ['text'] } },
+    }
+    await controller.autoFillMetadata(target, { updated: 0, promoted: 0, adopted: 0 })
+    assert.equal(writes.length, 0, 'auto-fill must not write an inherited catalog into the user patch')
+    assert.deepEqual(document[DEEPSEEK].models, defaults)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-06: auto-fill writes user-layer entries, not schema-default materialized entries', async () => {
+  const rawModel = { id: 'gemini-x', name: 'X' }
+  const effectiveModel = { ...rawModel, input: [], compat: { chatTemplateKwargs: {}, chatTemplateArgs: {} } }
+  const userLayer = {
+    providers: {
+      google: { apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, api: 'openai-completions', models: [rawModel] },
+    },
+  }
+  const { controller, document, writes, dir } = await controllerFor({
+    googleModels: [effectiveModel],
+    googleProfile: { api: 'openai-completions', defaultContextWindow: 200_000, defaultMaxTokens: 8_000 },
+    userLayers: { [PIAI]: userLayer },
+  })
+  try {
+    const target = await controller.freshTarget('google', PIAI)
+    assert.deepEqual(target.modelEntries, [rawModel], 'writes start from the user layer, not the effective defaults')
+    controller.modelsDevIndex = indexModelsDev({
+      google: { models: { 'gemini-x': { id: 'gemini-x', name: 'X', limit: { context: 123_456, output: 4_096 } } } },
+    })
+    controller.store.data.checks = {
+      google: {
+        status: 'ok', at: Date.now(), routeIdentity: controller.listingRoute(target).identity,
+        catalog: [{ id: 'gemini-x', contextWindow: 123_456, maxTokens: 4_096 }],
+        reviewFacts: { 'gemini-x': { contextWindow: 123_456, maxTokens: 4_096 } },
+      },
+    }
+    await controller.autoFillMetadata(target, { updated: 0, promoted: 0, adopted: 0 })
+    assert.equal(writes.length, 1)
+    const written = document[PIAI].providers.google.models[0]
+    assert.equal(written.contextWindow, 123_456)
+    assert.equal(written.maxTokens, 4_096)
+    assert.equal('input' in written, false, 'schema-default input: [] must not be materialized')
+    assert.equal('compat' in written, false, 'schema-default compat must not be materialized')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-06: a pi-ai route whose models come from a non-user layer keeps them verbatim', async () => {
+  const effective = [{ id: 'row-model', name: 'Row', input: [], compat: { chatTemplateKwargs: {}, chatTemplateArgs: {} } }]
+  const { controller, dir } = await controllerFor({
+    googleModels: effective,
+    googleProfile: { api: 'openai-completions', defaultContextWindow: 200_000, defaultMaxTokens: 8_000 },
+    userLayers: { [PIAI]: {} },
+  })
+  try {
+    const target = await controller.freshTarget('google', PIAI)
+    assert.equal(target.explicitModels, true, 'pi-ai models have no schema default; a non-user list is still explicit')
+    assert.deepEqual(target.modelEntries, effective)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-07: DeepSeek auto-fill never writes model-level reasoningEfforts; review rejects it', async () => {
+  const { controller, document, writes, dir } = await controllerFor({
+    deepseek: { models: [{ id: 'deepseek-flash', name: 'Flash' }] },
+    googleModels: [],
+  })
+  try {
+    controller.modelsDevIndex = indexModelsDev({
+      deepseek: { models: { 'deepseek-flash': { id: 'deepseek-flash', reasoning_options: [{ type: 'effort', values: ['low', 'high'] }] } } },
+    })
+    const target = await controller.freshTarget('deepseek-official', DEEPSEEK)
+    controller.store.data.checks['deepseek-official'] = {
+      status: 'ok', at: Date.now(), routeIdentity: controller.listingRoute(target).identity,
+      catalog: [{ id: 'deepseek-flash', contextWindow: 1_000, maxTokens: 100, input: ['text'] }],
+      reviewFacts: { 'deepseek-flash': { contextWindow: 1_000, maxTokens: 100, input: ['text'] } },
+    }
+    await controller.autoFillMetadata(target, { updated: 0, promoted: 0, adopted: 0 })
+    assert.equal(writes.length, 1)
+    assert.equal(document[DEEPSEEK].models[0].maxTokens, 100)
+    assert.equal('reasoningEfforts' in document[DEEPSEEK].models[0], false, 'DeepSeek schema has no per-model reasoningEfforts')
+
+    const review = await controller.view()
+    const model = review.review.models.find((row) => row.id === 'deepseek-flash')
+    assert.equal(model.fields.reasoningEfforts.unsupported, true)
+    assert.equal(model.pending, false, 'an unsupported field must not keep the model pending')
+    await assert.rejects(
+      () => controller.saveReview({ ...model, changes: { reasoningEfforts: { value: { low: 'low' } } } }),
+      /不支持模型级推理档位/,
+    )
+    await assert.rejects(
+      () => controller.updateMetadata({ provider: 'deepseek-official', id: 'deepseek-flash', field: 'reasoningEfforts', value: { low: 'low' } }),
+      /不支持模型级推理档位/,
+    )
+    assert.equal(writes.length, 1)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-08: DeepSeek Account is excluded from review rows and the pending count', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [] })
+  const target = {
+    provider: 'deepseek-account', key: 'route_account', displayName: 'DeepSeek Account', adapter: 'pi-ai',
+    settingsPath: ['models'], settingsNs: 'llm-deepseek-account', revision: 1,
+    effectiveIds: ['account-a'], effectiveModels: [{ id: 'account-a', name: 'A' }], modelEntries: undefined,
+    hasModelOverrides: false, api: undefined, baseURL: undefined, configuredBaseURL: undefined,
+    headers: undefined, apiKey: undefined, apiEnv: undefined, declared: false,
+  }
+  try {
+    const review = controller.reviewView([target])
+    assert.deepEqual(review.models, [])
+    assert.equal(review.pendingCount, 0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-09: a persistent settings conflict through apply is a readable 409', async () => {
+  const { controller, settings, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    controller.store.data.checks = {
+      google: { status: 'ok', at: Date.now(), catalog: [{ id: 'gemini-4-argon' }], added: [{ id: 'gemini-new' }] },
+    }
+    settings.mutate = async () => { throw Object.assign(new Error('revision conflict'), { name: 'SettingsConflictError' }) }
+    await assert.rejects(
+      () => controller.apply({ provider: 'google', ids: ['gemini-new'], removeIds: [], showInPicker: true, pickerChanges: [] }),
+      (error) => error.status === 409 && error.safe === true && /刷新后重试/.test(error.publicMessage),
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-10: a v2 ledger with corrupted field types is normalized, not fatal', async () => {
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    preloadState: {
+      version: 2,
+      checks: 'corrupted',
+      notices: 'corrupted',
+      outbound: null,
+      bili: 'corrupted',
+      schedule: 'corrupted',
+      hiddenModels: 'corrupted',
+      gateway: { enabled: false, entries: 'corrupted' },
+      metadata: { records: [], logs: {} },
+    },
+  })
+  try {
+    await controller.start()
+    const view = await controller.view()
+    assert.equal(view.selfCheck?.ok, true, JSON.stringify(view.selfCheck?.failures))
+    assert.ok(view.providers.length > 0)
+    assert.deepEqual(view.gateway.entries, [])
+    assert.deepEqual(view.outbound, { enabled: true, last: undefined })
+    assert.equal(view.notices.length, 0)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-11: the self-check counts snapshots and reports a migration notice once', async () => {
+  const { controller, dir } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    preloadState: {
+      version: 1,
+      outbound: { enabled: true },
+      hiddenModels: [['google', 'gemini-4-argon']],
+      ignored: {},
+      schedule: { enabled: false, hour: 9 },
+      bili: { enabled: false, written: [] },
+      gateway: { enabled: false, entries: {} },
+      metadata: { records: {}, logs: [] },
+    },
+  })
+  try {
+    await controller.store.snapshot('test', controller.settingsAdapter.describe())
+    await controller.start()
+    const text = controller.store.data.selfCheck?.text ?? ''
+    assert.match(text, /1 份快照/)
+    assert.equal((text.match(/账本提示/g) ?? []).length, 1, text)
+    assert.doesNotMatch(text, /账本里有 1 条提示/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-12: attaching an already-decorated replacement keeps the projection that still owns the method', async () => {
+  const { installCatalogVisibility } = await import('../lib/catalog-visibility.js')
+  const catalog = { default: {}, routableProviders: ['a'], groups: [{ id: 'a', models: [{ id: 'a1' }, { id: 'a2' }] }], failures: [] }
+  const service = Object.create({ catalog: async () => catalog, typertRemote: { namespace: 'models', serviceKey: 'modelController' } })
+  const { controller, dir } = await controllerFor({ googleModels: [], modelController: service })
+  try {
+    const first = installCatalogVisibility({ service, whenLedgerReady: async () => undefined, hiddenPairs: () => [['a', 'a2']] })
+    controller.attachCatalogVisibility(first)
+    const second = installCatalogVisibility({ service, whenLedgerReady: async () => undefined, hiddenPairs: () => [['a', 'a2']] })
+    assert.equal(second.state.reason, 'already-decorated')
+    controller.attachCatalogVisibility(second)
+    assert.equal(controller.catalogVisibility, first, 'the owning handle must not be disposed in favour of a no-op')
+    assert.equal(first.state.reason, 'active')
+    const shown = await service.catalog()
+    assert.deepEqual(shown.groups[0].models.map((model) => model.id), ['a1'])
+    first.dispose()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MH-12: a disposed wrapper is a pass-through even under a third-party wrapper', async () => {
+  const { installCatalogVisibility } = await import('../lib/catalog-visibility.js')
+  const catalog = { default: {}, routableProviders: ['a'], groups: [{ id: 'a', models: [{ id: 'a1' }, { id: 'a2' }] }], failures: [] }
+  const service = Object.create({ catalog: async () => catalog, typertRemote: { namespace: 'models', serviceKey: 'modelController' } })
+  const first = installCatalogVisibility({ service, whenLedgerReady: async () => undefined, hiddenPairs: () => [['a', 'a2']] })
+  const ours = service.catalog
+  const thirdParty = async (...args) => {
+    const raw = await ours(...args)
+    return { ...raw, tag: 'third-party' }
+  }
+  Object.defineProperty(service, 'catalog', { configurable: true, writable: true, value: thirdParty })
+  first.dispose()
+  const shown = await service.catalog()
+  assert.equal(shown.tag, 'third-party')
+  assert.deepEqual(shown.groups[0].models.map((model) => model.id), ['a1', 'a2'], 'a disposed projection must stop filtering')
+})
+
+test('MH-13: the egress directory follows profileContext.home instead of hard-coded ~/.dsh', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'model-sync-home-'))
+  try {
+    const fakeHome = join(tmpdir(), 'model-sync-fake-home')
+    const fake = harness({ profileDir: dir }) // no egress override
+    const originalGet = fake.ctx.get
+    fake.ctx.get = (name) => (name === 'profileContext' ? { dir, home: fakeHome } : originalGet(name))
+    const controller = new Controller(fake.ctx, { dir, logger: fake.ctx.logger, bili: { locate: () => undefined } })
+    assert.equal(controller.egress.dir, join(fakeHome, 'model-sync'))
+    await controller.dispose().catch(() => {})
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('N-02: a failed ledger save during remove rolls the settings edit back', async () => {
+  const { controller, document, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }, { id: 'gemini-4-neon' }] })
+  try {
+    const before = structuredClone(document[PIAI].providers.google.models)
+    controller.store.save = async () => { throw new Error('disk full') }
+    await assert.rejects(() => controller.remove({ provider: 'google', id: 'gemini-4-argon' }), /disk full/)
+    assert.deepEqual(document[PIAI].providers.google.models, before, 'the removal must be undone when the ledger cannot be saved')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('N-06: additions-only apply reports a skipped model and still writes the rest', async () => {
+  const { controller, document, dir, writes } = await controllerFor({
+    googleModels: [{ id: 'gemini-4-argon' }],
+    googleProfile: { api: 'openai-completions' },
+    resolveModelInfo: async (_provider, id) => {
+      if (id === 'gemini-bad') throw new Error('UNKNOWN_MODEL')
+      return { provider: 'google', id, name: id }
+    },
+  })
+  try {
+    controller.nativeCatalog = async () => []
+    controller.store.data.checks = {
+      google: {
+        status: 'ok', at: Date.now(), catalog: [{ id: 'gemini-4-argon' }],
+        added: [{ id: 'gemini-good' }, { id: 'gemini-bad' }],
+      },
+    }
+    const result = await controller.apply({
+      provider: 'google', ids: ['gemini-good', 'gemini-bad'], removeIds: [], showInPicker: true, pickerChanges: [],
+    })
+    assert.deepEqual(result.written, ['gemini-good'])
+    assert.deepEqual(result.skipped.map((row) => row.id), ['gemini-bad'])
+    assert.equal(writes.length, 1)
+    assert.deepEqual(document[PIAI].providers.google.models, [{ id: 'gemini-4-argon' }, { id: 'gemini-good' }])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('N-08: a stale hidden pair can be cleared even when it is no longer in the catalog', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    controller.store.data.hiddenModels = [['google', 'vanished-model']]
+    const result = await controller.setVisibility([{ provider: 'google', id: 'vanished-model', visible: true }])
+    assert.deepEqual(result.hidden, [])
+    await assert.rejects(
+      () => controller.setVisibility([{ provider: 'google', id: 'never-existed', visible: false }]),
+      /清单已变化/,
+    )
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/* ─────────────── F5: host wiring for cancellation ─────────────── */
+
+test('F5: aborting a check during the models.dev refresh clears busy and leaves no partial verdict', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    let started
+    const startedP = new Promise((resolve) => { started = resolve })
+    controller.modelsDevLoader = ({ signal }) => {
+      started()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    }
+    const abort = new AbortController()
+    const running = controller.check({ provider: 'google', signal: abort.signal })
+    await startedP
+    abort.abort()
+    await assert.rejects(running, (error) => error?.name === 'AbortError')
+    assert.equal(controller.busy, undefined, 'a cancelled check must not leave the controller busy')
+    assert.equal(controller.checkRun, undefined)
+    assert.equal(controller.store.data.checks?.google, undefined)
+    assert.equal(controller.store.data.summary, undefined)
+    assert.equal(controller.store.data.metadata?.error, undefined, 'a cancelled refresh is not a catalog failure')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('F5: aborting a check during a provider listing clears busy and a new check can run', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    controller.modelsDevLoader = async () => ({
+      index: indexModelsDev(DEV_PAYLOAD), fetchedAt: Date.now(), stale: false,
+    })
+    let started
+    const startedP = new Promise((resolve) => { started = resolve })
+    controller.list = ({ signal }) => {
+      started()
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    }
+    const abort = new AbortController()
+    const running = controller.check({ provider: 'google', signal: abort.signal })
+    await startedP
+    abort.abort()
+    await assert.rejects(running, (error) => error?.name === 'AbortError')
+    assert.equal(controller.busy, undefined)
+    assert.equal(controller.store.data.checks?.google, undefined)
+    assert.equal(controller.store.data.summary, undefined)
+
+    controller.list = async () => ({ models: [{ id: 'gemini-4-argon' }], api: 'openai-completions', complete: true })
+    const again = await controller.check({ provider: 'google' })
+    assert.equal(again.results[0].status, 'ok')
+    assert.equal(controller.busy, undefined)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('F5: a check abort while a shared models.dev load is in flight releases the check without cancelling the load', async () => {
+  const { controller, dir } = await controllerFor({ googleModels: [{ id: 'gemini-4-argon' }] })
+  try {
+    let release
+    const gate = new Promise((resolve) => { release = resolve })
+    let started
+    const startedP = new Promise((resolve) => { started = resolve })
+    controller.modelsDevLoader = async () => {
+      started()
+      await gate
+      return { index: indexModelsDev(DEV_PAYLOAD), fetchedAt: Date.now(), stale: false }
+    }
+    const shared = controller.refreshModelsDev({ force: true })
+    await startedP
+    const abort = new AbortController()
+    const running = controller.check({ provider: 'google', signal: abort.signal })
+    await new Promise((resolve) => setImmediate(resolve))
+    abort.abort()
+    await assert.rejects(running, (error) => error?.name === 'AbortError')
+    assert.equal(controller.busy, undefined)
+    assert.equal(controller.modelsDevIndex, undefined, 'the shared load must not be cancelled by the later caller')
+    release()
+    await shared
+    assert.ok(controller.modelsDevIndex !== undefined, 'the shared load still finishes for its original caller')
   } finally {
     await rm(dir, { recursive: true, force: true })
   }

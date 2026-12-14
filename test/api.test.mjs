@@ -7,7 +7,9 @@
  */
 
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 
@@ -215,4 +217,197 @@ test('an unreadable ledger answers a readable 503 instead of a 500 (B2)', async 
   assert.equal(reply.json.ok, false)
   assert.match(reply.json.error, /账本无法读取/)
   assert.doesNotMatch(reply.json.error, /model-sync plugin failed/)
+})
+
+test('MH-02: same-origin browser writes under a trusted external authority are admitted', async () => {
+  const controller = stubController()
+  const request = mount(controller)
+  const trusted = await request('POST', '/model-sync/api/check', { provider: 'google' }, {
+    origin: 'https://app.example',
+    host: 'app.example',
+    'content-type': 'application/json',
+  })
+  assert.equal(trusted.status, 200, JSON.stringify(trusted.json))
+  assert.equal(controller.calls.length, 1, 'the DSH trusted-host deployment must reach the controller')
+
+  const mismatched = await request('POST', '/model-sync/api/check', { provider: 'google' }, {
+    origin: 'https://evil.example',
+    host: 'app.example',
+    'content-type': 'application/json',
+  })
+  assert.equal(mismatched.status, 403)
+  assert.equal(controller.calls.length, 1, 'a cross-origin write still never reaches the controller')
+})
+
+test('MH-09: a settings conflict is a readable 409, not a generic 500', async () => {
+  const controller = stubController()
+  controller.restore = async () => {
+    throw Object.assign(new Error('settings namespace changed since it was read'), { name: 'SettingsConflictError', code: 'SETTINGS_CONFLICT' })
+  }
+  const request = mount(controller)
+  const reply = await request('POST', '/model-sync/api/restore', { provider: 'google' })
+  assert.equal(reply.status, 409)
+  assert.match(reply.json.error, /刷新后重试/)
+  assert.doesNotMatch(reply.json.error, /model-sync plugin failed/)
+})
+
+test('MH-09: a route owned by a home patch or overlay reports why it cannot be written', async () => {
+  const controller = stubController()
+  controller.apply = async () => {
+    throw new Error('Configuration for "google" is overridden by a home patch or command-line overlay')
+  }
+  const request = mount(controller)
+  const reply = await request('POST', '/model-sync/api/apply', { provider: 'google' })
+  assert.equal(reply.status, 409)
+  assert.match(reply.json.error, /home patch/)
+  assert.match(reply.json.error, /overlay/)
+  assert.doesNotMatch(reply.json.error, /model-sync plugin failed/)
+})
+
+test('MH-09: an unexpected runtime failure leaves a readable trace on disk', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'model-sync-api-error-'))
+  try {
+    const controller = stubController()
+    controller.store = { dir }
+    controller.apply = async () => { throw new Error('secret-bearing runtime detail') }
+    const request = mount(controller)
+    const reply = await request('POST', '/model-sync/api/apply', { provider: 'google' })
+    assert.equal(reply.status, 500)
+    assert.doesNotMatch(reply.json.error, /secret-bearing/)
+    assert.match(reply.json.error, /last-runtime-error\.txt/)
+    const trace = await readFile(join(dir, 'last-runtime-error.txt'), 'utf8')
+    assert.match(trace, /secret-bearing runtime detail/)
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+/* ─────────────── F5: request cancellation wiring ─────────────── */
+
+/**
+ * Like `mount`, but with a response that supports `once('close')`/`off` so the
+ * test can simulate a client disconnect before the response ends.
+ */
+async function mountControlled(controller, { url, body, before } = {}) {
+  let registered
+  const webServer = { register(options) { registered = options; return () => {} } }
+  registerApi(webServer, controller)
+  const listeners = new Map()
+  const response = {
+    status: 0,
+    headers: undefined,
+    body: '',
+    writableEnded: false,
+    destroyed: false,
+    once(event, listener) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(listener)
+      return this
+    },
+    off(event, listener) {
+      listeners.get(event)?.delete(listener)
+      return this
+    },
+    emitClose() {
+      for (const listener of [...(listeners.get('close') ?? [])]) listener()
+    },
+    writeHead(status, headers) { this.status = status; this.headers = headers },
+    end(chunk) { this.body = chunk === undefined ? '' : String(chunk); this.writableEnded = true },
+  }
+  const request = Object.assign(
+    Readable.from([Buffer.from(JSON.stringify(body ?? {}))]),
+    { method: 'POST', url, headers: { 'content-type': 'application/json' } },
+  )
+  const handling = registered.handler(request, response)
+  if (before !== undefined) await before(response)
+  await handling
+  return { status: response.status, json: response.body === '' ? undefined : JSON.parse(response.body), response }
+}
+
+test('F5: a check client disconnect aborts the controller signal and answers 499 while writable', async () => {
+  const controller = stubController()
+  let captured
+  let entered
+  const enteredP = new Promise((resolve) => { entered = resolve })
+  controller.check = ({ signal }) => {
+    captured = signal
+    entered()
+    return new Promise((_, reject) => signal.addEventListener('abort', () =>
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }))
+  }
+  const reply = await mountControlled(controller, {
+    url: '/model-sync/api/check',
+    body: { provider: 'google' },
+    before: async (response) => { await enteredP; response.emitClose() },
+  })
+  assert.ok(captured instanceof AbortSignal)
+  assert.equal(captured.aborted, true)
+  assert.equal(reply.status, 499)
+  assert.match(reply.json.error, /取消/)
+})
+
+test('F5: a destroyed response is not written to after the check is cancelled', async () => {
+  const controller = stubController()
+  let captured
+  let entered
+  const enteredP = new Promise((resolve) => { entered = resolve })
+  controller.check = ({ signal }) => {
+    captured = signal
+    entered()
+    return new Promise((_, reject) => signal.addEventListener('abort', () =>
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' })), { once: true }))
+  }
+  const reply = await mountControlled(controller, {
+    url: '/model-sync/api/check',
+    body: { provider: 'google' },
+    before: async (response) => {
+      await enteredP
+      response.destroyed = true
+      response.emitClose()
+    },
+  })
+  assert.equal(captured.aborted, true)
+  assert.equal(reply.status, 0, 'no status line may be written into a destroyed response')
+  assert.equal(reply.response.body, '')
+})
+
+test('F5: gateway-route receives the cancellation signal and a normal call still answers', async () => {
+  const controller = stubController()
+  let captured
+  controller.routeGateway = async ({ provider, signal }) => {
+    captured = signal
+    return { provider, baseURL: 'http://127.0.0.1:41234/g/google' }
+  }
+  const reply = await mountControlled(controller, {
+    url: '/model-sync/api/gateway-route',
+    body: { provider: 'google' },
+  })
+  assert.equal(reply.status, 200)
+  assert.ok(captured instanceof AbortSignal)
+  assert.equal(captured.aborted, false)
+  assert.equal(reply.json.baseURL, 'http://127.0.0.1:41234/g/google')
+})
+
+test('F5: a gateway-route client disconnect aborts discovery before it can write', async () => {
+  const controller = stubController()
+  let captured
+  let entered
+  const enteredP = new Promise((resolve) => { entered = resolve })
+  let writes = 0
+  controller.routeGateway = ({ signal }) => {
+    captured = signal
+    entered()
+    return new Promise((_, reject) => signal.addEventListener('abort', () => {
+      writes += 1
+      reject(Object.assign(new Error('aborted'), { name: 'AbortError' }))
+    }, { once: true }))
+  }
+  const reply = await mountControlled(controller, {
+    url: '/model-sync/api/gateway-route',
+    body: { provider: 'google' },
+    before: async (response) => { await enteredP; response.emitClose() },
+  })
+  assert.equal(captured.aborted, true)
+  assert.equal(writes, 1)
+  assert.equal(reply.status, 499)
 })

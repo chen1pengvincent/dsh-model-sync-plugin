@@ -27,11 +27,11 @@
 
 **目录检查。** `targets.js` 将宿主注册表与 `settings.describe({redactSecrets:true})` 的有效配置连接，再用 `llm.listModels(provider)` 确认可用模型。限定单一供应商时，其他供应商的目录和凭证都可以跳过。`discovery.listModels()` 依次尝试协议阶梯，成功即返回。网关需要知道每个模型的协议归属，才使用 `listAll()`。批量校验共享本次读取的宿主目录，下一次保存会重新读取。路由身份绑定端点及凭证信息的摘要，避免把旧供应商的证据当成本路由的依据。
 
-**保存与撤销。** `controller.js` 编排写入，`plan.js` 生成模型列表的变更。提交前读取最新配置，带 revision 调用 `settings.mutate`，保留写前快照。原生选择器通过可见性 API 读取 `[provider, id]` 隐藏清单。模型字段的复核要求路由、revision、候选来源和值仍与预览一致。账本落盘失败时，字段回滚先确认宿主版本和插件刚写入的内容。旧的 `prune` 请求返回 409；另一个 `cleanup` API 只接受显式指定且宿主注册表未识别的键，面板仅展示待核对项。
+**保存与撤销。** `controller.js` 编排写入，`plan.js` 生成模型列表的变更。提交前读取最新配置，带 revision 调用 `settings.mutate`，保留写前快照。隐藏模型由宿主侧 `ctx.modelController.catalog()` 投影移除（`catalog-visibility.js`）；4.0.0 已删除选择器覆盖层与全局可见性 ABI，不再复制或改写官方模型选择器。模型字段的复核要求路由、revision、候选来源和值仍与预览一致。账本落盘失败时，字段回滚先确认宿主版本和插件刚写入的内容。旧的 `prune` 请求返回 409；另一个 `cleanup` API 只接受显式指定且宿主注册表未识别的键，面板仅展示待核对项。
 
 **面板与自查。** `lib/client.js` 只注册一个 `settings.section`。模型选择、字段复核分别使用草稿，第三页显示同步历史。`lib/catalog/model-metadata.js` 负责字段规则，以及从当前路由和账本生成复核行和历史。面板 API 保留原有 `metadata` 和 `review` 返回结构。自查共用诊断字段，单独获取最新供应商、网关和 bili 状态；启动等待供应商注册时只重读路由。打开面板或保存选择时，仍按需读取会话使用量。宿主挂载路由后，首次 API 请求等待本地账本加载，不必等待网络目录刷新。
 
-**协议网关。** `lib/gateway/server.js` 在首次启动网关时加载。四种协议的名单由 `protocols.js` 提供；`protocol.js` 只在跨协议请求中加载。相同协议逐字节转发，跨协议请求才经过请求、事件和 SSE 编解码。共享中间表示涵盖消息、工具和流式事件。跨协议能力受目标协议限制，例如 Gemini 的工具结果按函数名关联。网关写回前重新核对供应商、端点及协议；路由在操作途中被删除时保留删除结果。撤销时恢复原本显式配置或继承的地址。还有依赖协议收拢的模型时，撤销路由会被拒绝。宿主卸载时关闭监听器，清理定时器；下游停读或断开时，向上游传递背压或取消。
+**协议网关。** `lib/gateway/server.js` 在首次启动网关时加载。四种协议的名单由 `protocols.js` 提供；`protocol.js` 只在跨协议请求中加载。相同协议逐字节转发，跨协议请求才经过请求、事件和 SSE 编解码。共享中间表示涵盖消息、工具和流式事件；显式“关闭思考”与 Gemini `thinkingLevel` 双向保留，Responses 的截断/内容过滤按 `incomplete` 输出，并行工具调用按 id 缓冲参数。目标模型的 `maxTokens`、`reasoning`、`thinkingLevelMap` 与 5 个 compat 开关由宿主 route 的 `targetInfo(model)` 提供（来源：内置目录 + 路由 `compat` + 模型条目/`modelOverrides`）；翻译到 Anthropic 时据此 clamp `max_tokens`、选择 adaptive/budget 模式，并在工具轮缺少可重放签名时避免开启无法满足的 manual thinking。跨协议能力受目标协议限制，例如 Gemini 的工具结果按函数名关联。网关写回前重新核对供应商、端点及协议；路由在操作途中被删除时保留删除结果。撤销时恢复原本显式配置或继承的地址。还有依赖协议收拢的模型时，撤销路由会被拒绝。宿主卸载时关闭监听器，清理定时器；下游停读或断开时，向上游传递背压或取消。启动恢复对尚未就绪的 provider 路由做有界重试；账本丢失或归档后，若 provider 的 `baseURL` 仍指向本插件回环网关，会尝试用最新的 `before-gateway-route` 快照恢复原地址，无法恢复时在自检与面板中报 gateway failure，不会把死端口显示成正常。`check` 与 `gateway-route` 接受面板取消信号：客户端断开后服务端中止探测、释放 busy，且不写入半成品检查结果；分页未读全的目录不会被当作可安全收窄的依据。
 
 **出网。** 目录和协议网关使用独立的 net/tls HTTP 客户端，聊天在宿主的模型调用范围内使用 fetch 的逐请求 dispatcher。二者共享目标 URL 的系统代理决策。bili 的配置归属和本地核验由监督器负责。
 
@@ -39,10 +39,11 @@
 
 | 位置 | 内容和约束 |
 | --- | --- |
-| `<profile>/model-sync/state.json` | 版本 1 账本，含检查结果、显示选择、字段来源、历史和自查结论。写入串行化并以临时文件原子替换。旧版本或损坏的 JSON 会尝试归档并提示，从未安装过的 profile 直接使用空账本。 |
-| `<profile>/model-sync/snapshots/` | 最近 20 份配置快照。宿主脱敏之外再遮蔽 header 值，以 0600 权限写入。 |
+| `<profile>/model-sync/state.json` | 版本 2 账本，含检查结果、显示选择、字段来源、历史和自查结论。`version: 1` 在启动时自动迁移；无法识别或损坏的 JSON 会归档为 `state.json.rejected-<时间>.json` 并提示，从未安装过的 profile 直接使用空账本。写入串行化并以临时文件原子替换。 |
+| `<profile>/model-sync/snapshots/` | 最近 20 份配置快照。宿主脱敏之外再遮蔽 header 值与 URL 内的 userinfo/query 凭据，以 0600 权限写入；不保存可直接回放的凭据。 |
 | `<profile>/model-sync/models.dev.json` | 原始公共目录和获取时间。有效刷新成功后写入新缓存，刷新失败可继续显示旧数据的时间和状态。 |
-| `~/.dsh/model-sync/` | Desktop 和 Web 共用的出网账本与锁。测试通过 `DSH_MODEL_SYNC_EGRESS_DIR` 指向临时目录。 |
+| `<profile>/model-sync/last-runtime-error.txt` | 未预期的服务端错误（仅在出现时写入），供“查看 harness 日志”找不到日志时排查。 |
+| `$DSH_HOME/model-sync/` | 同一 DSH home 下 Desktop 和 Web 共用的出网账本与锁。测试通过 `DSH_MODEL_SYNC_EGRESS_DIR` 指向临时目录。 |
 
 安装/回滚改用宿主自带的打包与 plugin-manager 流程（`scripts/dev/pack.mjs`、`scripts/dev/install-local.mjs`、`scripts/dev/rollback-local.mjs`、`scripts/dev/snapshot-profile.mjs`）。旧的 link+generation 安装脚本（`scripts/install.mjs`/`scripts/rollback.mjs` 及 `dsh.desktop.generationProjection` 读写）已删除：DSH 0.3.0 不读取该字段，继续写入只会制造死配置。
 
@@ -82,7 +83,7 @@ ELECTRON_RUN_AS_NODE=1 DSH_ASAR_DIR="$DSH_APP/Contents/Resources/app.asar" \
 
 ## 聊天出站与覆盖边界
 
-取证基线为 DSH Desktop 0.3.0-rc.1 的 `Contents/Resources/app.asar/dsh/node_modules`。`@deepseek-ai/dsh-llm/lib/index.js` 的 `LlmRuntime.stream` 把调用交给 `ctx.waterfall(this, "llm/stream", …)`，终点是该调用选中的 adapter。模型准备和鉴权可能早于 waterfall。模型协议、URL 和请求体由供应商适配器生成。插件通过 `ctx.on` 和 `ctx.effect` 绑定传输的作用域及卸载。 `dsh-settings` 的 `mutate` 会更新带修订号的持久配置，所以聊天开关完全绕开这条写入路径。
+取证基线为 DSH Desktop 0.3.0-rc.2 的 `Contents/Resources/app.asar/dsh/node_modules`（0.3.0-rc.1 的同一组契约已先行核验）。`@deepseek-ai/dsh-llm/lib/index.js` 的 `LlmRuntime.stream` 把调用交给 `ctx.waterfall(this, "llm/stream", …)`，终点是该调用选中的 adapter。模型准备和鉴权可能早于 waterfall。模型协议、URL 和请求体由供应商适配器生成。插件通过 `ctx.on` 和 `ctx.effect` 绑定传输的作用域及卸载。 `dsh-settings` 的 `mutate` 会更新带修订号的持久配置，所以聊天开关完全绕开这条写入路径。
 
 `dsh-llm-pi-ai/lib/index.js` 的 `PROTOCOLS` 允许手工指定 Chat Completions、Responses、Anthropic Messages、Google Generative AI 四种协议。内置目录另有 41 个聊天 provider ID、10 种协议。如下按实际模型的协议归类。同一供应商可出现在多行。
 
@@ -100,7 +101,7 @@ Node 的 `fetch(url, { dispatcher })` 允许调用方显式持有传输，此时
 
 ### 传输实现：仅使用 Undici 公共 API
 
-聊天出站只通过 `require('undici')` 的公共根导出取用 `Agent`、`ProxyAgent`、`Pool`，8.x 另取 `Dispatcher1Wrapper.wrapHandler`；不再引用 `undici/lib/**`，也不再改写 `pool.connect`。代理 CONNECT 池由公共 `ProxyAgent({ clientFactory })` 选项返回的 `Pool` 承担，CONNECT 响应头等待时间仍为 5 秒。插件支持 **Undici 7 与 8 两个主版本**，并在本地分别用 Undici 7.30.1（profile 副本）与 8.12.4（app.asar 副本）跑 CONNECT + TLS + SSE 矩阵；测试命令见 `test/transport.test.mjs`。
+聊天出站只通过 `require('undici')` 的公共根导出取用 `Agent`、`ProxyAgent`、`Pool`，8.x 另取 `Dispatcher1Wrapper.wrapHandler`；不再引用 `undici/lib/**`，也不再改写 `pool.connect`。代理 CONNECT 池由公共 `ProxyAgent({ clientFactory })` 选项返回的 `Pool` 承担，CONNECT 响应头等待时间仍为 5 秒。插件支持 **Undici 7 与 8 两个主版本**，并在本地分别用 Undici 7.30.1（profile 副本）与 8.12.4（app.asar 副本）跑 CONNECT + TLS + SSE 矩阵；矩阵入口为 `node scripts/dev/matrix.mjs --undici 7.30.1,8.12.4`，用例在 `test/transport.test.mjs`。
 
 加载根导出会在进程尚无全局 dispatcher 时装入该副本的 Agent。插件在 `require('undici')` 之前先让 Node 生成自己的惰性 Web 全局与 dispatcher（`ensureHostDispatcher()`），因此宿主与 SDK 已持有的全局 dispatcher 不变；`test/transport.test.mjs` 和 SDK 夹具都会断言这一点。
 

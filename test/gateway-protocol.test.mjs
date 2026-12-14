@@ -427,9 +427,13 @@ test('completions → anthropic: system goes top-level and tool_use carries an o
   const body = JSON.parse(encodeRequest('anthropic-messages', request, { baseURL: 'https://api.anthropic.com' }).body)
 
   assert.deepEqual(body.system, [{ type: 'text', text: 'You are a helpful assistant.' }])
-  // `reasoning_effort:'medium'` is 8192 of thinking, and pi-ai's own anthropic
-  // route adds the budget to the caller's cap instead of truncating the answer.
-  assert.equal(body.max_tokens, 4096 + 8192)
+  // The fixture continues a tool round using a reasoning block with no Anthropic
+  // signature. Manual thinking would require that assistant turn to start with a
+  // signed thinking block, so the gateway drops manual thinking for this request
+  // instead of sending a request Anthropic rejects; the reasoning text survives
+  // as plain assistant text (pi-ai's no-signature degradation).
+  assert.equal(body.thinking, undefined)
+  assert.equal(body.max_tokens, 4096, 'without a thinking budget the caller cap is kept as-is')
   assert.equal(body.stream, true)
   assert.equal(body.messages[0].content[0].type, 'text')
   assert.equal(body.messages[0].content[1].type, 'image')
@@ -445,6 +449,8 @@ test('completions → anthropic: system goes top-level and tool_use carries an o
   // `input` is an object here, never a string.
   const toolUse = body.messages[1].content.find((block) => block.type === 'tool_use')
   assert.deepEqual(toolUse.input, { city: '北京' })
+  assert.equal(body.messages[1].content[0].type, 'text')
+  assert.equal(body.messages[1].content[0].text, '用户想知道图片里的错误码', 'unsigned reasoning is carried as text')
   assert.deepEqual(body.tools[0].input_schema, completionsBody.tools[0].function.parameters)
   assert.equal(body.tools[0].function, undefined)
 })
@@ -1298,11 +1304,18 @@ test('the completions max token field can be switched for a route that needs it'
     maxTokens: 100,
     stream: true,
   }
-  const legacy = JSON.parse(encodeRequest('openai-completions', request, { baseURL: 'https://x' }).body)
-  assert.equal(legacy.max_tokens, 100)
-  const modern = JSON.parse(encodeRequest('openai-completions', request, { baseURL: 'https://x', maxTokensField: 'max_completion_tokens' }).body)
+  // pi-ai's own default outside the legacy vendors is `max_completion_tokens`;
+  // a route whose provider still wants the old spelling can switch it.
+  const modern = JSON.parse(encodeRequest('openai-completions', request, { baseURL: 'https://x' }).body)
   assert.equal(modern.max_completion_tokens, 100)
   assert.equal(modern.max_tokens, undefined)
+  const legacy = JSON.parse(encodeRequest('openai-completions', request, { baseURL: 'https://x', maxTokensField: 'max_tokens' }).body)
+  assert.equal(legacy.max_tokens, 100)
+  assert.equal(legacy.max_completion_tokens, undefined)
+  // The fallback detection mirrors pi-ai: DeepSeek and friends keep `max_tokens`.
+  const deepseek = JSON.parse(encodeRequest('openai-completions', request, { baseURL: 'https://api.deepseek.com/v1' }).body)
+  assert.equal(deepseek.max_tokens, 100)
+  assert.equal(deepseek.max_completion_tokens, undefined)
 })
 
 test('a tool definition without a schema still becomes a valid object schema', () => {

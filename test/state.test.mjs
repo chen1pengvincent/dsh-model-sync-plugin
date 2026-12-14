@@ -137,6 +137,58 @@ test('parallel snapshots keep distinct files and mask headers in deeply nested h
   }
 })
 
+test('snapshots mask credentials embedded in baseURL query strings and userinfo', async t => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const store = new Store(path)
+  const sections = [{
+    ns: 'llm-pi-ai', revision: 1,
+    value: {
+      providers: {
+        gateway: { baseURL: 'https://user:fixture-secret@gw.example/v1?key=fixture-key&mode=fast' },
+        other: { baseURL: 'https://api.example/v1?token=fixture-token#access_token=fixture-fragment' },
+      },
+    },
+  }]
+  const file = await store.snapshot('before-gateway-route', sections)
+  const raw = await readFile(file, 'utf8')
+  for (const secret of ['fixture-secret', 'fixture-key', 'fixture-token', 'fixture-fragment']) {
+    assert.doesNotMatch(raw, new RegExp(secret))
+  }
+  const stored = JSON.parse(raw)
+  assert.match(stored.sections[0].value.providers.gateway.baseURL, /\*\*\*@/)
+  assert.match(stored.sections[0].value.providers.gateway.baseURL, /\?key=\*\*\*&mode=\*\*\*/)
+  assert.equal(stored.sections[0].value.providers.other.baseURL, 'https://api.example/v1?token=***#***')
+})
+
+test('a v2 ledger with corrupted field types is normalized instead of crashing start/view', async t => {
+  for (const [name, patch] of [
+    ['checks', { checks: 'corrupted' }],
+    ['notices', { notices: 'corrupted' }],
+    ['outbound', { outbound: null }],
+    ['bili', { bili: 'corrupted' }],
+    ['gateway', { gateway: { enabled: false, entries: 'corrupted' } }],
+    ['metadata', { metadata: { records: [], logs: {} } }],
+    ['timestamps', { bili: { enabled: true, at: 'not-a-date' }, gateway: { enabled: false, entries: { p: { provider: 'p', routeId: 'p', at: 'not-a-date', models: 'bad' } } } }],
+  ]) {
+    const casePath = await dir()
+    t.after(() => rm(casePath, { recursive: true, force: true }))
+    await writeFile(join(casePath, 'state.json'), JSON.stringify({ version: 2, ...patch }), 'utf8')
+    const store = new Store(casePath)
+    const data = await store.load()
+    assert.equal(data.version, 2, name)
+    assert.deepEqual(data.checks, {}, name)
+    assert.deepEqual(data.notices, [], name)
+    assert.equal(data.outbound.enabled, true, name)
+    assert.equal(data.bili.enabled, true, name)
+    assert.deepEqual(data.gateway.entries, name === 'timestamps' ? {
+      p: { provider: 'p', routeId: 'p', at: 'not-a-date', models: {} },
+    } : {}, name)
+    assert.deepEqual(data.metadata.records, {}, name)
+    assert.deepEqual(data.metadata.logs, [], name)
+  }
+})
+
 test('a v1 ledger migrates to v2 in place, keeps every choice and records the migration', async t => {
   const path = await dir()
   t.after(() => rm(path, { recursive: true, force: true }))

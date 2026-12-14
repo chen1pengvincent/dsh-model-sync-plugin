@@ -4,6 +4,9 @@
  *
  * Usage: node scripts/dev/verify-local.mjs [--live] [--base http://127.0.0.1:PORT]
  *        [--expect dsh-model-sync@<version>] [--json]
+ *
+ * Without --base the live port is taken from $DSH_WEB_URL, or discovered by
+ * probing the loopback listeners of the running Desktop app.
  */
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -47,7 +50,26 @@ try {
   check('state.json present', false)
 }
 
-const base = String(arg('base', 'http://127.0.0.1:50197')).replace(/\/+$/, '')
+async function discoverBase() {
+  if (process.env.DSH_WEB_URL) return process.env.DSH_WEB_URL
+  const listed = await exec('lsof', ['-nP', '-iTCP', '-sTCP:LISTEN'])
+  if (listed.code !== 0) return undefined
+  const ports = new Set()
+  for (const line of listed.stdout.split('\n')) {
+    if (!/DeepSeek/.test(line)) continue
+    const match = /127\.0\.0\.1:(\d+)\s+\(LISTEN\)/.exec(line)
+    if (match) ports.add(match[1])
+  }
+  for (const port of ports) {
+    const candidate = `http://127.0.0.1:${port}`
+    const missing = await exec('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '2', `${candidate}/nonexistent-xyz`])
+    const root = await exec('curl', ['-s', '-o', '/dev/null', '-w', '%{http_code}', '--max-time', '2', `${candidate}/`])
+    if (missing.stdout.trim() === '404' && root.stdout.trim() === '401') return candidate
+  }
+  return undefined
+}
+
+const base = String(arg('base', undefined) ?? await discoverBase() ?? 'http://127.0.0.1:50197').replace(/\/+$/, '')
 if (arg('live', false) === true) {
   for (const [path, expected, label] of [
     ['/', 401, 'connect page'],

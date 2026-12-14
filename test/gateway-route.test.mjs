@@ -1075,3 +1075,276 @@ test('restoring a routed provider at startup and idle timer ticks do not call ac
   assert.equal(controller.timer, undefined, 'the catalog schedule is off unless enabled')
   assert.deepEqual(publicCalls, [])
 })
+
+/* ─────────────── adversarial-review fixes (MH-03/MH-04) ─────────────── */
+
+test('MH-04: restoreGateway waits for settling provider routes instead of failing the boot', async (t) => {
+  const { ctx, controller, document, dir } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  const gatewayURL = 'http://127.0.0.1:41234/g/google'
+  document[PIAI].providers.google.baseURL = gatewayURL
+  controller.store.data.gateway = {
+    enabled: false, port: 41234,
+    entries: {
+      google: {
+        provider: 'google', routeId: 'google', routedPort: 41234,
+        upstreamBaseURL: GOOGLE_BASE, previousBaseURL: GOOGLE_BASE,
+        models: { 'gemini-4-argon': 'google-generative-ai', 'gemini-4-carbon': 'google-generative-ai' },
+        at: Date.now(),
+      },
+    },
+  }
+  const llm = ctx.get('llm')
+  const listed = llm.listConfigurableProviders
+  let calls = 0
+  llm.listConfigurableProviders = () => (++calls >= 3 ? listed() : [])
+  await controller.restoreGateway()
+  assert.equal(controller.gatewayHandle?.port, 41234, 'the listener must come up once the routes settle')
+  assert.ok(controller.store.data.gateway.entries.google)
+  assert.equal(document[PIAI].providers.google.baseURL, gatewayURL)
+})
+
+test('MH-03: a route orphaned by an archived ledger is restored from the pre-route snapshot', async (t) => {
+  const { ctx, controller, document, dir } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  // Snapshot taken by routeGateway before it rewrites the provider baseURL.
+  await controller.store.snapshot('before-gateway-route', controller.settingsAdapter.describe())
+  // Simulate a lost/archived ledger: settings still point at the gateway, but
+  // no gateway entry explains how to restore the route.
+  document[PIAI].providers.google.baseURL = 'http://127.0.0.1:41234/g/google'
+  controller.store.data.gateway = { enabled: false, entries: {} }
+  const result = await controller.recoverOrphanedGatewayRoutes()
+  assert.deepEqual(result.recovered.map((row) => row.provider), ['google'])
+  assert.equal(document[PIAI].providers.google.baseURL, GOOGLE_BASE)
+  assert.ok(controller.store.data.notices?.some((notice) => notice.kind === 'gateway-recovery'))
+  const view = await controller.view()
+  assert.deepEqual(view.gateway.orphans, [])
+})
+
+test('MH-03: an unrecoverable orphan is reported as a self-check failure, not a green boot', async (t) => {
+  const { controller, document, dir } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  document[PIAI].providers.google.baseURL = 'http://127.0.0.1:41234/g/google'
+  controller.store.data.gateway = { enabled: false, entries: {} }
+  await controller.start()
+  const view = await controller.view()
+  assert.equal(view.selfCheck?.ok, false, 'chat for this route is broken; the panel must not be green')
+  assert.equal(view.gateway.orphans.length, 1)
+  assert.ok(view.selfCheck.failures.some((row) => row.area === 'gateway'))
+  assert.equal(document[PIAI].providers.google.baseURL, 'http://127.0.0.1:41234/g/google', 'without a snapshot the plugin must not guess')
+})
+
+/* ─────────────── F5: host wiring for model-net fixes ─────────────── */
+
+test('F5: refreshGatewayRoutes supplies targetInfo from catalog, route compat and stated entries', async (t) => {
+  const { controller, dir } = await controllerFor({
+    providers: {
+      google: {
+        apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE,
+        compat: { maxTokensField: 'max_completion_tokens', thinkingFormat: 'deepseek', supportsReasoningEffort: true },
+        defaultMaxTokens: 8_000,
+        models: [
+          { id: 'gemini-4-argon', maxTokens: 1_234, reasoningEfforts: { xhigh: 'xhigh', max: 'max' }, compat: { supportsTemperature: true } },
+          { id: 'gemini-4-carbon' },
+          { id: 'gemini-4-neon', reasoningEfforts: false },
+        ],
+      },
+    },
+  })
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  controller.nativeCatalog = async () => [
+    {
+      id: 'gemini-4-argon', maxTokens: 55_555, reasoning: true, api: 'google-generative-ai',
+      thinkingLevelMap: { xhigh: 'xhigh', low: 'low' },
+      compat: {
+        forceAdaptiveThinking: true, supportsTemperature: false, maxTokensField: 'max_tokens',
+        allowedFallbackModels: [{ provider: 'google', model: 'g' }],
+      },
+    },
+    {
+      id: 'gemini-4-carbon', maxTokens: 2_222, reasoning: false, api: 'anthropic-messages',
+      compat: { forceAdaptiveThinking: true },
+    },
+    { id: 'gemini-4-neon', maxTokens: 3_333, reasoning: true, thinkingLevelMap: { high: 'high' }, api: 'google-generative-ai' },
+  ]
+  controller.store.data.gateway = {
+    enabled: false,
+    entries: {
+      google: {
+        provider: 'google', routeId: 'google', upstreamBaseURL: GOOGLE_BASE, previousBaseURL: GOOGLE_BASE,
+        models: {
+          'gemini-4-argon': 'google-generative-ai',
+          'gemini-4-carbon': 'google-generative-ai',
+          'gemini-4-neon': 'google-generative-ai',
+        },
+        at: Date.now(),
+      },
+    },
+  }
+  const routes = await controller.refreshGatewayRoutes()
+  const route = routes.get('google')
+  assert.equal(typeof route.targetInfo, 'function')
+
+  // Stated maxTokens wins over the catalog. Compat follows pi-ai resolution:
+  // installed catalog is the floor, route switches override it, and stated
+  // model compat overrides both. Extraneous pi-ai catalog fields do not leak
+  // into the per-request target payload.
+  const argon = route.targetInfo('gemini-4-argon')
+  assert.equal(argon.maxTokens, 1_234)
+  assert.equal(argon.reasoning, true)
+  assert.deepEqual(argon.thinkingLevelMap, {
+    off: null, minimal: null, low: null, medium: null, high: null, xhigh: 'xhigh', max: 'max',
+  })
+  assert.deepEqual(argon.compat, {
+    maxTokensField: 'max_completion_tokens', thinkingFormat: 'deepseek', supportsReasoningEffort: true,
+    supportsTemperature: true, forceAdaptiveThinking: true,
+  })
+  assert.equal('allowedFallbackModels' in argon.compat, false)
+
+  const carbon = route.targetInfo('gemini-4-carbon')
+  assert.equal(carbon.maxTokens, 2_222)
+  assert.equal(carbon.reasoning, false)
+  assert.equal(carbon.thinkingLevelMap, undefined)
+  assert.deepEqual(carbon.compat, {
+    maxTokensField: 'max_completion_tokens', thinkingFormat: 'deepseek', supportsReasoningEffort: true,
+  })
+  assert.equal('forceAdaptiveThinking' in carbon.compat, false, 'catalog compat does not follow a protocol repoint')
+
+  // Explicit model-level `reasoningEfforts: false` must disable reasoning even
+  // when the catalog describes the model as reasoning-capable.
+  const neon = route.targetInfo('gemini-4-neon')
+  assert.equal(neon.reasoning, false)
+  assert.equal(neon.thinkingLevelMap, undefined)
+  assert.equal(neon.maxTokens, 3_333)
+
+  // No catalog and no stated entry: route default + route compat only.
+  const unknown = route.targetInfo('not-in-any-catalog')
+  assert.equal(unknown.maxTokens, 8_000)
+  assert.equal(unknown.reasoning, undefined)
+  assert.equal(unknown.thinkingLevelMap, undefined)
+  assert.deepEqual(unknown.compat, {
+    maxTokensField: 'max_completion_tokens', thinkingFormat: 'deepseek', supportsReasoningEffort: true,
+  })
+})
+
+test('F5: a missing/broken native catalog does not break refreshGatewayRoutes or targetInfo', async (t) => {
+  const { controller, dir } = await controllerFor({
+    providers: { google: { apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, defaultMaxTokens: 4_096, models: [{ id: 'gemini-4-argon' }] } },
+  })
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  controller.nativeCatalog = async () => { throw new Error('pi-ai catalog unavailable') }
+  controller.store.data.gateway = {
+    enabled: false,
+    entries: { google: { provider: 'google', routeId: 'google', upstreamBaseURL: GOOGLE_BASE, previousBaseURL: GOOGLE_BASE, models: { 'gemini-4-argon': 'google-generative-ai' }, at: Date.now() } },
+  }
+  const route = (await controller.refreshGatewayRoutes()).get('google')
+  assert.ok(route)
+  const info = route.targetInfo('gemini-4-argon')
+  assert.equal(info.maxTokens, 4_096)
+  assert.equal(info.reasoning, undefined)
+})
+
+test('N-06: an incomplete pagination is treated as blind and keeps the route un-narrowed', async (t) => {
+  const { controller, document, dir } = await controllerFor({
+    probe: {
+      attribution: [['gemini-4-argon', 'openai-completions'], ['gemini-4-carbon', 'openai-completions']],
+      attempts: [
+        { api: 'openai-completions', ok: true, count: 2 },
+        // The second page of the Anthropic-shaped listing stalled; the first
+        // page answered, so the old transport-failure filter ignored it.
+        { api: 'anthropic-messages', ok: true, count: 1, complete: false },
+      ],
+    },
+    providers: {
+      google: {
+        apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE,
+        models: [{ id: 'gemini-4-argon' }, { id: 'gemini-4-carbon' }, { id: 'gemini-7-krypton' }],
+      },
+    },
+  })
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  const done = await controller.routeGateway({ provider: 'google' })
+  assert.equal(done.inbound, undefined, 'a partial listing must not narrow the route')
+  assert.deepEqual(done.blind, ['anthropic-messages'])
+  assert.equal(document[PIAI].providers.google.api, undefined)
+  assert.deepEqual(controller.store.data.gateway.entries.google.blind, ['anthropic-messages'])
+  assert.equal(controller.store.data.gateway.entries.google.inbound, undefined)
+})
+
+test('F5: routeGateway passes the request signal to listAll and aborts before mutating anything', async (t) => {
+  const { controller, document, dir, writes } = await controllerFor()
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  let seenSignal
+  let entered
+  const enteredP = new Promise((resolve) => { entered = resolve })
+  controller.listAll = async (request) => {
+    seenSignal = request.signal
+    entered()
+    // Ignore the abort and return a partial answer anyway: the controller
+    // must still check its signal before touching settings/ledger.
+    await new Promise((resolve) => {
+      if (request.signal?.aborted === true) resolve()
+      else request.signal?.addEventListener('abort', resolve, { once: true })
+    })
+    return {
+      listings: [],
+      attribution: new Map([['gemini-4-argon', 'google-generative-ai']]),
+      claimants: new Map(),
+      attempts: [],
+    }
+  }
+  const abort = new AbortController()
+  const running = controller.routeGateway({ provider: 'google', signal: abort.signal })
+  await enteredP
+  assert.ok(seenSignal instanceof AbortSignal)
+  abort.abort()
+  await assert.rejects(running, (error) => error?.name === 'AbortError')
+  assert.equal(writes.length, 0, 'an aborted route must not write settings')
+  assert.equal(document[PIAI].providers.google.baseURL, GOOGLE_BASE)
+  assert.deepEqual(controller.store.data.gateway?.entries ?? {}, {})
+  assert.equal(controller.gatewayHandle, undefined)
+  assert.equal(controller.busy, undefined)
+})
+
+test('F5: modelOverrides entries feed targetInfo for an inherited pi-ai catalog', async (t) => {
+  const { controller, dir } = await controllerFor({
+    providers: {
+      google: {
+        apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE,
+        compat: { thinkingFormat: 'deepseek' },
+        modelOverrides: {
+          'gemini-4-argon': {
+            maxTokens: 999,
+            reasoningEfforts: { low: 'low' },
+            compat: { supportsTemperature: false },
+          },
+        },
+      },
+    },
+  })
+  t.after(async () => { await controller.dispose(); await rm(dir, { recursive: true, force: true }) })
+  controller.nativeCatalog = async () => [{
+    id: 'gemini-4-argon', maxTokens: 55_555, reasoning: true, api: 'google-generative-ai',
+    thinkingLevelMap: { high: 'high' },
+    compat: { forceAdaptiveThinking: true, supportsTemperature: true },
+  }]
+  controller.store.data.gateway = {
+    enabled: false,
+    entries: {
+      google: {
+        provider: 'google', routeId: 'google', upstreamBaseURL: GOOGLE_BASE, previousBaseURL: GOOGLE_BASE,
+        models: { 'gemini-4-argon': 'google-generative-ai' }, at: Date.now(),
+      },
+    },
+  }
+  const route = (await controller.refreshGatewayRoutes()).get('google')
+  const info = route.targetInfo('gemini-4-argon')
+  assert.equal(info.maxTokens, 999)
+  assert.equal(info.reasoning, true)
+  assert.equal(info.thinkingLevelMap.low, 'low')
+  assert.equal(info.thinkingLevelMap.high, null, 'undeclared levels are pinned unsupported')
+  assert.equal(info.thinkingLevelMap.off, null)
+  assert.deepEqual(info.compat, {
+    thinkingFormat: 'deepseek', forceAdaptiveThinking: true, supportsTemperature: false,
+  })
+})

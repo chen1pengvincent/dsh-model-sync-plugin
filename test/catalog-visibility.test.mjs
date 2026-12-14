@@ -229,3 +229,12 @@ test('a missing or renamed method yields a diagnostic and no throw', () => {
   assert.doesNotThrow(() => handle.dispose())
   assert.equal(LEDGER_WAIT_MS, 2_000)
 })
+
+test('N-08: an inactive filter is not a failure when every hidden pair is already gone from the catalog', () => {
+  const raw = catalog()
+  const check = inspectCatalogFilter({
+    raw, shown: raw, hidden: [['alpha', 'long-gone']], state: { installed: false, reason: 'binding' },
+  })
+  assert.equal(check.ok, true)
+  assert.ok(check.notes.some((row) => row.includes('已不在当前目录')))
+})

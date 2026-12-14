@@ -1,67 +1,58 @@
-# 从 0.x / 3.x 升级到 4.0（DSH 0.3.0）
+# 从旧版升级到 4.0（DSH 0.3.x）
 
-2.0 是重写，不是迭代。先读这一页能省掉四个坑。
+4.0.0 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 起、0.4.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。
 
 ## 一句话
 
-**配置不需要你动，面板换了一个，账本换了地址。**
+**供应商配置不需要你动，面板仍在「设置 → 模型管理」；隐藏模型改为宿主侧目录投影，不再复制或改写官方模型选择器。**
 
-- 你已有的 provider 配置（地址、密钥、headers）**2.0 一个字节都不改**。
-- 账本在 `<profile>/model-sync/`（4.0.0 为 `version: 2`；v1 会在首次启动时自动迁移并保留全部选择）。旧版（0.x）的账本会被改名成 `model-sync.legacy-<时间>` 保留在原地。
-- 面板从「另一个位置」搬到 **设置 → 模型管理**。检查上游后，勾选要显示的模型并保存。
+- 你已有的 provider 配置（地址、密钥、headers、显式 `models` 清单）不会被 4.0.0 擅自改写；插件只维护已配置供应商的模型清单与隐藏偏好，绝不新增 `providers.*` 键。
+- 账本在 `<profile>/model-sync/state.json`，4.0.0 使用 `version: 2`；`version: 1` 会在首次启动时自动迁移并保留全部选择。无法识别或损坏的账本会被改名归档为同目录下的 `state.json.rejected-<时间>.json`，不会静默覆盖。
+- 写前脱敏快照在 `<profile>/model-sync/snapshots/`（保留最近 20 份）；当前面板不提供一键恢复按钮，需要时请对照快照 JSON 在 DSH「设置 → 模型」中手工恢复。
 
-## 四步
+## 升级步骤
 
-### 1. 装
+### 1. 安装
 
-```sh
-node scripts/dev/pack.mjs                            # 打包到 .local-builds/tgz（不再使用 link 安装）
-node scripts/dev/install-local.mjs --tarball <abs tgz>   # 打印 plugin_manager 调用
+在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
+
+```
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.0/dsh-model-sync-4.0.0.tgz
 ```
 
-装完**重启 DSH**。不再有 link 依赖、`pnpm.overrides` 或 `dsh.desktop.generationProjection` 需要维护：tarball 是自包含快照，plugin-manager 负责依赖与 bundle 登记。
+宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH。
 
-### 2. 看一眼面板
+仅源码检出可使用本地开发流程（`scripts/dev/` 不随发布 tarball 分发）：
 
-设置 → **模型更新**。首次打开时：
+```sh
+node scripts/dev/pack.mjs
+# 由 root agent / 宿主执行：plugin_manager action=install_bundle target=<abs tgz>
+```
 
-- 顶部会出现「最近一次自检通过 / 发现 N 个问题」；
-- 每张卡第一次显示 `待检查`，点「立即检查」；
-- 检查结果里 `可加入 DSH` 表示候选已经过插件的配置预检。
+不再需要 `link:` 依赖、`pnpm.overrides` 或 `dsh.desktop.generationProjection`；DSH 0.3.x 不读取后者。
 
-### 3. 核对上一版留下的路由
+### 2. 打开面板核对
 
-面板把带协议后缀、且父路由仍存在的条目列为「待核对的旧版路由」。删除路由前，请在 DSH 官方模型设置确认归属、独有模型、默认值及会话引用。可用 `node scripts/rehearse.mjs` 打印候选。
+打开 **设置 → 模型管理**：
 
-### 4.（可选）让需要代理的模型走代理
+- 顶部「检查更新」「自检」可用；隐藏模型是否生效由宿主侧目录投影决定，未生效时面板会在页头给出警告。
+- 在「模型管理」勾选/取消勾选对话下拉框可见的模型并保存；「待确认模型信息」只显示仍需人工确认的字段；「同步历史」记录检查与修改。
+- 输入模态仅支持 DSH 0.3 能表达的 **文本 / 图片**；不再提供音频/视频/PDF 选项。
 
-如果 0.x 时代你一直卡在「开了 Clash 但 Gemini 连不上」：0.x 的做法（在 harness 里装全局 dispatcher）原理上够不到模型请求的那一跳。2.0 改为往真正发请求的那个进程的策略表里写声明：
+### 3. 核对旧路由（如适用）
 
-- 面板代理行的开关打开它；
-- 「网络出口详情」里能看到逐域名的 `→ 代理 / 直连`；
-- 只在**系统代理存在**时写，撤销只删自己写过的键。
+面板把带协议后缀、且父路由仍存在的条目列为「待核对的旧版路由」。删除路由前，请在 DSH 官方模型设置确认归属、独有模型、默认值及会话引用。
 
-## 0.x → 2.0 的行为差异
+### 4.（可选）系统代理与协议网关
 
-| 项 | 0.x | 2.0 |
-| --- | --- | --- |
-| 多协议路由上的新模型 | 造 `<base>-chat` 等子路由 | 目录内的模型照旧；目录外的用**协议网关**（默认关闭） |
-| 让模型走代理 | 重装全局 HTTP dispatcher | 写那个进程的 `providers.<主机>.proxy` 声明 |
-| 面板 | 卡片 + DOM 注入 | 卡片，**零 DOM 注入**，只占一个 `settings.section` |
-| 下拉框显示 | 通过增减模型配置控制 | 按服务商和模型 ID 独立保存显示偏好 |
-| 协议判定 | models.dev 缓存 + 猜测 | 真请求问一次，问不到就不猜 |
-| 状态文件 | 无版本闸 | `version: 1`，跨版本拒绝读、损坏则归档 |
-| 删除最后一个模型 | 写空数组 | 写 `unset`（否则内置目录会整张回来） |
+- 网络出口按请求读取当前系统代理与绕过规则；回环、内网地址与适用的绕过项直连。已声明的代理连接失败时，受管请求会报错，绝不静默回退直连。
+- 需要跨协议翻译的路由可显式「交给网关」；网关路由与恢复信息记录在账本中。若账本被归档/损坏，请先检查「设置 → 模型」里是否仍有指向 `http://127.0.0.1:<端口>/g/<route>` 的 `baseURL`，并按面板自检提示处理。
 
 ## 回滚
 
-```sh
-node scripts/dev/rollback-local.mjs       # 打印回滚路径（快照/发布版）
-node scripts/dev/snapshot-profile.mjs     # 必要时先记录当前基线
-node scripts/dev/restart-app.sh           # 安装或回滚后重启 DSH
-```
-
-3.2.0 无法安装到 DSH 0.3.0-rc.1（`engines.dsh` 排除 0.3.x），所以 model-sync 从本地 tarball 回滚的保底路径是**冷恢复**：退出应用后用基线里的 `profile/` 整目录恢复，再重新打开。快速路径 `remove_bundle` + 重新 `install_bundle` 只适用于旧版本仍在当前 DSH 可安装范围内的插件；回滚前不要删除 `.local-builds/`（profile 里可能仍有指向它的 `file:` 依赖）。
+- **面板快照**：写前脱敏快照位于 `<profile>/model-sync/snapshots/`，可用于手工比对/恢复；插件不提供自动回滚按钮。
+- **整 profile 备份**：源码检出可用 `scripts/dev/snapshot-profile.mjs` 记录基线、`scripts/dev/rollback-local.mjs` 查看恢复路径。
+- **旧内核**：DSH < 0.3.0 请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)；DSH 0.3.x 上不要安装 3.2.0（`engines.dsh` 会拒绝加载）。
 
 ## 常见问题
 
@@ -72,7 +63,10 @@ A：先在「模型管理」核对勾选状态，再到官方「设置 → 模�
 A：在「模型管理」刷新目录，展开 DeepSeek，勾选模型并保存。
 
 **Q：`opencode` 显示「无法检查」？**
-A：它的地址写在每个模型上、路由本身没有 `baseURL`。2.0 自带一张地址表（`lib/endpoints.js`）去问；如果连这张表里的地址也不通，卡片会说明原因。
+A：它的地址写在每个模型上、路由本身没有 `baseURL`。插件自带一张地址表（`lib/endpoints.js`）去问；如果连这张表里的地址也不通，卡片会说明原因。
 
-**Q：我想让 2.0 完全不碰代理配置？**
-A：面板代理行的开关关掉即可；关掉时它会把之前写过的键撤回原值。
+**Q：我想让插件完全不碰代理配置？**
+A：面板代理行的开关关掉即可；关闭时会把之前写过的键撤回原值。
+
+**Q：旧内核（DSH 0.2.x）能用 4.0.0 吗？**
+A：不能。4.0.0 不包含旧内核兼容代码，`engines.dsh` 会让旧内核直接拒绝加载；请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)。

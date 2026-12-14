@@ -67,3 +67,26 @@ test('pi-ai 1.9 refusal spellings are recognised and mapped away from 500', () =
   assert.equal(classifyHostError(new Error('model "x" contextWindow must be a positive integer')).status, 400)
   assert.equal(classifyHostError(new Error('unexpected boom')), undefined)
 })
+
+test('route default capacities satisfy the host fallback for an entry that states none', () => {
+  const native = { byId: new Map(), protocolCount: 0 }
+  const base = { provider: 'custom', api: 'openai-completions', requestBaseURL: 'https://gw.example/v1' }
+  assert.equal(hostRejectionReason({
+    target: { ...base, defaultContextWindow: 200_000, defaultMaxTokens: 8_000 },
+    model: { id: 'new-model' }, native, entry: { id: 'new-model' },
+  }), undefined)
+  assert.match(hostRejectionReason({ target: base, model: { id: 'new-model' }, native, entry: { id: 'new-model' } }) ?? '', /上下文窗口/)
+})
+
+test('preflightAdditions accepts a capacity-less model when the route supplies defaults', async () => {
+  const target = {
+    provider: 'custom', api: 'openai-completions', requestBaseURL: 'https://gw.example/v1',
+    defaultContextWindow: 200_000, defaultMaxTokens: 8_000,
+  }
+  const result = await preflightAdditions({
+    target, ids: ['new-model'], native: { byId: new Map(), protocolCount: 0 },
+    resolveModelInfo: async () => { throw new Error('UNKNOWN_MODEL') },
+  })
+  assert.deepEqual(result.accepted, ['new-model'])
+  assert.deepEqual(result.skipped, [])
+})

@@ -8,10 +8,30 @@
  * Usage: node scripts/dev/matrix.mjs [--undici 7.30.1,8.12.4] [--boot-graph] [--json]
  */
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 import { ASAR, ELECTRON, PROFILE_DIR, REPO_ROOT, exec, fail } from './lib/runtime.mjs'
+
+const SELF = fileURLToPath(import.meta.url)
+// The 8.x copy lives inside app.asar, which only Electron-as-node can read.
+// Re-exec there automatically so the documented `node scripts/dev/matrix.mjs`
+// command really tests both versions instead of silently skipping one.
+if (process.env.DSH_MODEL_SYNC_MATRIX_CHILD !== '1' && typeof process.versions.electron !== 'string' && existsSync(ELECTRON)) {
+  const child = spawnSync(ELECTRON, [SELF, ...process.argv.slice(2)], {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      DSH_MODEL_SYNC_MATRIX_CHILD: '1',
+      DSH_ASAR_DIR: process.env.DSH_ASAR_DIR || ASAR,
+    },
+  })
+  process.exit(child.status ?? 1)
+}
 
 const arg = (name, fallback) => {
   const index = process.argv.indexOf(`--${name}`)
@@ -64,8 +84,10 @@ try {
 if (arg('json', false) === true) console.log(JSON.stringify({ summary }, null, 2))
 else {
   for (const row of summary) {
-    if (row.skipped) console.log(`${row.variant}: 跳过 — ${row.skipped}`)
+    if (row.code === undefined) console.log(`${row.variant}: 跳过 — ${row.skipped}`)
     else console.log(`${row.variant}: tests ${row.tests ?? '?'} / pass ${row.pass ?? '?'} / fail ${row.fail ?? '?'} / skipped ${row.skipped ?? 0}${row.failures?.length ? `\n  失败: ${row.failures.join(' | ')}` : ''}`)
   }
 }
-if (summary.some((row) => row.code !== undefined && row.code !== 0)) process.exitCode = 1
+// A requested variant that could not be staged is not a pass: the matrix is
+// supposed to cover every listed version.
+if (summary.some((row) => row.code !== 0)) process.exitCode = 1

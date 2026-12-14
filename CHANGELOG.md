@@ -1,8 +1,8 @@
 # 版本记录
 
-## 4.0.0 — 2026-12-13
+## 4.0.0 — 2026-12-15
 
-- **仅支持 DSH 0.3.0+**：`engines.dsh` 改为 `^0.3.0-rc.1`（已在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 实测加载、契约预检与宿主 E2E 通过）。DSH 0.2.x 用户请继续使用 3.2.0。
+- **仅支持 DSH 0.3.x**：`engines.dsh` 改为 `^0.3.0-rc.1`（0.3.0-rc.1 起、0.4.0 之前；已在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 实测加载、契约预检与宿主 E2E 通过）。**不兼容旧内核（DSH < 0.3.0）**，旧内核用户请继续使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)。
 - **对话下拉框隐藏模型改用宿主目录投影**：插件在宿主侧对 `ctx.modelController.catalog()` 做可撤销的投影，隐藏账本中的模型；不再复制、改写或锁定官方模型选择器，也不再需要重启 DSH 才能生效。面板始终可用，并在能力受限时就地说明原因。
 - 删除选择器覆盖层（`scripts/selector-overlay.mjs`）、全局可见性 ABI（`__dshModelSyncHidden` / `dsh-model-sync:visibility`）、`integrated` 标志与 `generationProjection` 安装/回滚逻辑及相应自查提示。
 - 修复模型清单被宿主目录拒绝时返回 500 的问题：识别 pi-ai 1.9 的拒绝信息，写入前用 `llm.resolveModelInfo`/`llm.listModels` 预检并过滤宿主无法解析的条目，被跳过的模型在面板原消息区列出；已知校验失败映射为 409/400。
@@ -15,6 +15,20 @@
 - 混合保存（新增模型 + 显示勾选）中，账号可见性等写入后拒绝现在保留原始可读原因，不再被通用错误覆盖。
 - 预检与宿主实际解析保持一致：不再把条目的 `baseURL` 当作可用调用地址。
 - 重组宿主代码为清晰分层（入口/组合根、状态与迁移、设置适配、目录/元数据、发现、应用/计划、可见性投影、网关、API、自查、错误分类），并新增 `scripts/dev/` 本地打包与验证脚本。
+
+### 对抗性审查修复（2026-12-15）
+
+- **模型写入正确性**：按 `settings.describe()` 的 `user` 层判断路由是否显式声明 `models`，DeepSeek 默认目录不再被自动固化进用户配置；写回 pi-ai 条目不再携带 `input: []`、空 `compat` 等 schema 默认值。DeepSeek 路由不再写入/复核不受支持的模型级 `reasoningEfforts`；DeepSeek Account 不再产生永久待确认项。
+- **新模型可添加性**：路由级默认容量（`defaultContextWindow` / `defaultMaxTokens`）参与候选校验、预检与补全；上游只列 id、未报容量的新模型不再被误判为“待补上下文窗口和最大输出”。
+- **输入模态**：仅支持 DSH 0.3 能表达的 `text` / `image`；拒绝 audio/video/PDF 并返回可读 400，不再出现“保存成功但未写入”。
+- **网关恢复与自检**：启动恢复对尚未就绪的 provider 路由做有界重试；账本丢失/归档后若 provider 的 `baseURL` 仍指向已消失的回环网关，会从写前快照恢复原地址；无法恢复时自检与面板明确报 gateway failure，不再假绿。
+- **Origin 守卫**：改为与宿主一致的 same-origin/Host 判断；`--trusted-host`/反向代理部署下插件写操作不再被 403，跨源请求仍被拒绝。
+- **网关协议保真**：显式“关闭思考”和 Gemini `thinkingLevel` 在跨协议翻译中保留（Gemini `thinkingBudget:0` 不再被翻成开启）；Responses 对 `max_tokens`/内容过滤等截断正确输出 `incomplete`；Gemini 并行/交错工具调用按 id 缓冲参数；翻译到 Anthropic 时按目标模型约束 clamp `max_tokens`/处理 adaptive-only 与工具轮 thinking；completions 目标按兼容配置选择 `max_tokens` 字段；tail 路径穿越与 Gemini model 编码加固；SSE 单帧 16 MiB 上限。
+- **检查更新预算**：发现阶段为协议阶梯/分页设置总 deadline，检查更新客户端超时调整为 300s，避免最坏耗时远超面板超时；API 取消信号接通（放弃请求后服务端停止占用 busy）。
+- **账本与诊断**：v2 账本逐字段类型规范化，损坏字段不再让启动/面板崩溃；设置冲突与只读 overlay 映射为可读 409；未预期 500 写入 `last-runtime-error.txt`；自检/verify 显示真实快照数；迁移提示不再重复；快照中 URL 凭据脱敏；异常关闭的 egress 目录跟随 `DSH_HOME`/`profileContext.home`。
+- **目录投影生命周期**：`already-decorated` 时保留仍持有 wrapper 的旧 handle，已释放的 wrapper 在第三方包装下不再继续过滤。
+- **客户端**：输入模态仅保留文本/图片；locale 字典在 HMR/重新启用后正确重新注册；主要标签/状态/错误/超时与日期数字已本地化；页脚同时显示检查结果与待保存草稿；tab/键盘/清理小项改进。
+- **文档与发布**：README/升级说明按 DSH 0.3.x 重写；明确旧内核请使用 v3.2.0；安装方式以插件管理 + Release tgz 为主；写前快照说明改为实际路径与“人工恢复”语义；发布 tarball 不再夹带开发脚本，`contract-preflight` 等脚本仅在源码仓库中。
 
 ## 3.2.0 — 2026-12-02
 

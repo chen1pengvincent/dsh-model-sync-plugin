@@ -1,6 +1,6 @@
 # dsh-model-sync — details
 
-**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 4.0.0 this plugin requires **DSH 0.3.0+** (`engines.dsh: ^0.3.0-rc.1`); users on DSH 0.2.x must stay on 3.2.0.
+**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 4.0.0 this plugin requires **DSH 0.3.0 series (0.3.x)** (`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0). It is **not compatible with older kernels (DSH < 0.3.0)**; those users must stay on [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0).
 
 ## How it works
 
@@ -10,15 +10,16 @@
 4. **Calibrate** — official directory vs models.dev differences show in “Pending metadata”. Only the provider's own listing counts as official; values from the installed catalog are `host` and go stale when that catalog stops listing the id.
 5. **Visibility** — hidden `[provider, model]` pairs are projected out of `ctx.modelController.catalog()` on the host, so the chat menu and `/model` popup update on save. If the projection is unavailable the panel says why inline and chat is unaffected; hiding every DeepSeek-account model is refused so the account card is not lost.
 
-## Commands
+## Development
 
-- Full suite: `ELECTRON_RUN_AS_NODE=1 "<DSH>" --test test/*.test.mjs` (this machine: 528 tests, 0 fail, 4 skipped)
-- Transport matrix: `test/transport.test.mjs` (Undici 7.30.1 and 8.12.4, CONNECT+TLS+SSE)
-- Local build/verify: `node scripts/dev/pack.mjs`, `node scripts/dev/matrix.mjs`, `node scripts/dev/verify-local.mjs`
-- Host contract preflight: `node scripts/contract-preflight.mjs` (also `npm run contract`)
+The release tarball ships only runtime files (`lib/`, `locale/`, icon, docs, manifest and patch); tests and development/acceptance scripts live in the source repository. In a source checkout:
+
+- `node scripts/contract-preflight.mjs` validates `engines.dsh`, the `models/catalog → modelController` binding and the selector refresh event against the installed DSH.
+- `node scripts/dev/verify-local.mjs --live` and `node scripts/verify.mjs` are read-only local checks; `node scripts/dev/pack.mjs` builds a local tarball.
+- The undici 7/8 matrix is `node scripts/dev/matrix.mjs --undici 7.30.1,8.12.4` (run under the Electron runtime when the app.asar copy is needed).
 
 ## Boundaries
 
-- No provider creation, no URL/auth-header/body rewriting; WebSocket, Bedrock and separate processes are not taken over.
+- Outside the explicitly enabled loopback gateway: no provider creation and no URL/auth-header/body rewriting; WebSocket, Bedrock and separate processes are not taken over.
 - A caller-provided dispatcher is a delegated external transport (`delegated`).
 - The loopback gateway is only for routes where protocol translation was explicitly enabled.
