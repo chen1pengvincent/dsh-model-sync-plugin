@@ -429,7 +429,7 @@ test('the panel explains an inactive catalog filter inline instead of asking for
   assert.match(inactive.text(), /对话下拉框过滤：未生效（模型目录服务的契约与预期不符）/)
   assert.doesNotMatch(inactive.text(), /请重启 DSH 加载对话选择器适配/)
   const active = await mount({ view: withFilter({ installed: true, reason: 'active', text: '已生效' }) })
-  assert.match(active.text(), /对话下拉框过滤：已生效/)
+  assert.doesNotMatch(active.text(), /对话下拉框过滤/, 'an active projection renders no permanent status line')
 })
 
 test('saving visibility no longer touches the removed global selector ABI', async () => {

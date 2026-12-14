@@ -7,7 +7,7 @@
 [![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./package.json)
 
-> **版本与兼容性** — 4.0.0 起本插件只支持 **DSH 0.3.0 及以上**（`engines.dsh: ^0.3.0-rc.1`）。仍在 DSH 0.2.x 的用户请使用 3.2.0，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。4.0.0 用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
+> **版本与兼容性** — 4.0.0 起本插件只支持 **DSH 0.3.0 及以上**（`engines.dsh: ^0.3.0-rc.1`）。（已在 DSH **0.3.0-rc.1 / 0.3.0-rc.2** 实测通过：加载、契约预检与宿主 E2E。）仍在 DSH 0.2.x 的用户请使用 3.2.0，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。4.0.0 用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
 >
 > **Version compatibility** — Starting with 4.0.0 this plugin requires **DSH 0.3.0+** (`engines.dsh: ^0.3.0-rc.1`). Users still on DSH 0.2.x must stay on 3.2.0; the host refuses 4.x with `incompatible-version`. 4.0.0 implements “hide models from the chat selector” as a host-side catalog projection; it no longer copies or patches the official model selection UI.
 

@@ -2,7 +2,7 @@
 
 ## 4.0.0 — 2026-12-13
 
-- **仅支持 DSH 0.3.0+**：`engines.dsh` 改为 `^0.3.0-rc.1`。DSH 0.2.x 用户请继续使用 3.2.0。
+- **仅支持 DSH 0.3.0+**：`engines.dsh` 改为 `^0.3.0-rc.1`（已在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 实测加载、契约预检与宿主 E2E 通过）。DSH 0.2.x 用户请继续使用 3.2.0。
 - **对话下拉框隐藏模型改用宿主目录投影**：插件在宿主侧对 `ctx.modelController.catalog()` 做可撤销的投影，隐藏账本中的模型；不再复制、改写或锁定官方模型选择器，也不再需要重启 DSH 才能生效。面板始终可用，并在能力受限时就地说明原因。
 - 删除选择器覆盖层（`scripts/selector-overlay.mjs`）、全局可见性 ABI（`__dshModelSyncHidden` / `dsh-model-sync:visibility`）、`integrated` 标志与 `generationProjection` 安装/回滚逻辑及相应自查提示。
 - 修复模型清单被宿主目录拒绝时返回 500 的问题：识别 pi-ai 1.9 的拒绝信息，写入前用 `llm.resolveModelInfo`/`llm.listModels` 预检并过滤宿主无法解析的条目，被跳过的模型在面板原消息区列出；已知校验失败映射为 409/400。
