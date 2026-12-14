@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -185,8 +185,12 @@ test('an unreadable ledger is an error, not empty defaults, and the real file is
     metadata: { records: {}, logs: [], catalogProvenance: {} },
   })
   const file = join(path, 'state.json')
-  await writeFile(file, original, 'utf8')
-  await chmod(file, 0o000)
+  const originalFile = join(path, 'state.json.original')
+  await writeFile(originalFile, original, 'utf8')
+  // A directory at the ledger path fails readFile with EISDIR/EPERM on every
+  // platform; chmod 000 does not deny reads on Windows, which made this test
+  // pass locally and fail in the Windows CI job.
+  await mkdir(file)
   try {
     const store = new Store(path)
     await assert.rejects(() => store.load(), (error) => {
@@ -204,7 +208,8 @@ test('an unreadable ledger is an error, not empty defaults, and the real file is
     await assert.rejects(() => controller.start(), (error) => error.code === 'LEDGER_UNREADABLE')
     assert.equal(saves, 0, 'a failed ledger read must never be followed by a save')
   } finally {
-    await chmod(file, 0o600)
+    await rm(file, { recursive: true, force: true })
+    await rename(originalFile, file)
     assert.equal(await readFile(file, 'utf8'), original, 'the ledger file is byte-identical')
   }
 })

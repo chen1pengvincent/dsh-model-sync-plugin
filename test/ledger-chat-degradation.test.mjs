@@ -10,7 +10,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, rename, writeFile } from 'node:fs/promises'
 import { Readable } from 'node:stream'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,9 +25,12 @@ const upstream = 'https://ledger.fixture.test/v1/chat/completions'
 async function unreadableLedger() {
   const dir = await mkdtemp(join(tmpdir(), 'model-sync-ledger-chat-'))
   const file = join(dir, 'state.json')
-  await writeFile(file, JSON.stringify({ version: 2, hiddenModels: [['google', 'm']] }), 'utf8')
-  await chmod(file, 0o000)
-  return { dir, file, restore: async () => { await chmod(file, 0o600).catch(() => {}); await rm(dir, { recursive: true, force: true }) } }
+  const original = join(dir, 'state.json.original')
+  await writeFile(original, JSON.stringify({ version: 2, hiddenModels: [['google', 'm']] }), 'utf8')
+  // A directory at the ledger path fails readFile on every platform; chmod 000
+  // does not deny reads on Windows.
+  await mkdir(file)
+  return { dir, file, restore: async () => { await rename(original, file).catch(() => {}); await rm(dir, { recursive: true, force: true }) } }
 }
 
 test('a rejecting ledger gate delegates the model POST to the host fetch (no throw)', async (t) => {
