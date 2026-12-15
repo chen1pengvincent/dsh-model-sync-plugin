@@ -8,7 +8,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -24,7 +24,7 @@ test('a fresh directory loads as an empty ledger', async () => {
   try {
     const store = new Store(path)
     const data = await store.load()
-    assert.equal(data.version, 1)
+    assert.equal(data.version, 2)
     assert.deepEqual(data.checks, {})
     assert.equal(store.rejected, undefined)
     // A missing file is a first run. Reporting it as a rejected state file put
@@ -94,7 +94,7 @@ test('a corrupt state file is archived rather than silently overwritten', async 
     await writeFile(join(path, 'state.json'), corrupt, 'utf8')
     const store = new Store(path)
     const data = await store.load()
-    assert.equal(data.version, 1)
+    assert.equal(data.version, 2)
     assert.deepEqual(data.checks, {})
     // Unreadable bytes are still bytes someone might want back, so they are moved
     // aside like a foreign version instead of being replaced by the next save.
@@ -134,5 +134,134 @@ test('parallel snapshots keep distinct files and mask headers in deeply nested h
     assert.equal(JSON.parse(raw).label, 'before-edit-org/model')
     assert.match(raw, /"authorization": "\*\*\*"/)
     assert.doesNotMatch(raw, /fixture-private/)
+  }
+})
+
+test('snapshots mask credentials embedded in baseURL query strings and userinfo', async t => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const store = new Store(path)
+  const sections = [{
+    ns: 'llm-pi-ai', revision: 1,
+    value: {
+      providers: {
+        gateway: { baseURL: 'https://user:fixture-secret@gw.example/v1?key=fixture-key&mode=fast' },
+        other: { baseURL: 'https://api.example/v1?token=fixture-token#access_token=fixture-fragment' },
+      },
+    },
+  }]
+  const file = await store.snapshot('before-gateway-route', sections)
+  const raw = await readFile(file, 'utf8')
+  for (const secret of ['fixture-secret', 'fixture-key', 'fixture-token', 'fixture-fragment']) {
+    assert.doesNotMatch(raw, new RegExp(secret))
+  }
+  const stored = JSON.parse(raw)
+  assert.match(stored.sections[0].value.providers.gateway.baseURL, /\*\*\*@/)
+  assert.match(stored.sections[0].value.providers.gateway.baseURL, /\?key=\*\*\*&mode=\*\*\*/)
+  assert.equal(stored.sections[0].value.providers.other.baseURL, 'https://api.example/v1?token=***#***')
+})
+
+test('a v2 ledger with corrupted field types is normalized instead of crashing start/view', async t => {
+  for (const [name, patch] of [
+    ['checks', { checks: 'corrupted' }],
+    ['notices', { notices: 'corrupted' }],
+    ['outbound', { outbound: null }],
+    ['bili', { bili: 'corrupted' }],
+    ['gateway', { gateway: { enabled: false, entries: 'corrupted' } }],
+    ['metadata', { metadata: { records: [], logs: {} } }],
+    ['timestamps', { bili: { enabled: true, at: 'not-a-date' }, gateway: { enabled: false, entries: { p: { provider: 'p', routeId: 'p', at: 'not-a-date', models: 'bad' } } } }],
+  ]) {
+    const casePath = await dir()
+    t.after(() => rm(casePath, { recursive: true, force: true }))
+    await writeFile(join(casePath, 'state.json'), JSON.stringify({ version: 2, ...patch }), 'utf8')
+    const store = new Store(casePath)
+    const data = await store.load()
+    assert.equal(data.version, 2, name)
+    assert.deepEqual(data.checks, {}, name)
+    assert.deepEqual(data.notices, [], name)
+    assert.equal(data.outbound.enabled, true, name)
+    assert.equal(data.bili.enabled, true, name)
+    assert.deepEqual(data.gateway.entries, name === 'timestamps' ? {
+      p: { provider: 'p', routeId: 'p', at: 'not-a-date', models: {} },
+    } : {}, name)
+    assert.deepEqual(data.metadata.records, {}, name)
+    assert.deepEqual(data.metadata.logs, [], name)
+  }
+})
+
+test('a v1 ledger migrates to v2 in place, keeps every choice and records the migration', async t => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const v1 = {
+    version: 1,
+    outbound: { enabled: false },
+    schedule: { enabled: true, hour: 7 },
+    hiddenModels: [['google', 'gemini-4-argon']],
+    ignored: { google: ['old-model'] },
+    ladder: { google: 'openai-completions' },
+    checks: { google: { status: 'ok', catalog: [{ id: 'gemini-4-argon' }] } },
+    metadata: { records: { google: { 'gemini-4-argon': { fields: {} } } }, logs: [], fetchedAt: 1, stale: true },
+    bili: { enabled: false, written: [] },
+    gateway: { enabled: false, entries: {} },
+  }
+  await writeFile(join(path, 'state.json'), JSON.stringify(v1), 'utf8')
+  const store = new Store(path)
+  const data = await store.load()
+  assert.equal(data.version, 2)
+  assert.equal(store.migratedFrom, 1)
+  assert.equal(data.outbound.enabled, false)
+  assert.deepEqual(data.schedule, { enabled: true, hour: 7 })
+  assert.deepEqual(data.hiddenModels, [['google', 'gemini-4-argon']])
+  assert.deepEqual(data.ignored, { google: ['old-model'] })
+  assert.equal(data.checks.google.status, 'ok')
+  assert.deepEqual(data.metadata.records, v1.metadata.records)
+  assert.deepEqual(data.metadata.catalogProvenance, {})
+  assert.ok(data.notices.some((row) => row.kind === 'state-migration'))
+
+  // The migration is persisted: the next load is already v2 and does not repeat it.
+  const again = new Store(path)
+  const reloaded = await again.load()
+  assert.equal(reloaded.version, 2)
+  assert.equal(again.migratedFrom, undefined)
+  assert.equal(reloaded.hiddenModels.length, 1)
+})
+
+
+test('an unreadable ledger is an error, not empty defaults, and the real file is untouched (B2)', async (t) => {
+  const path = await dir()
+  t.after(() => rm(path, { recursive: true, force: true }))
+  const original = JSON.stringify({
+    version: 2,
+    hiddenModels: [['google', 'gemini-4-argon']],
+    ignored: { google: ['old'] },
+    metadata: { records: {}, logs: [], catalogProvenance: {} },
+  })
+  const file = join(path, 'state.json')
+  const originalFile = join(path, 'state.json.original')
+  await writeFile(originalFile, original, 'utf8')
+  // A directory at the ledger path fails readFile with EISDIR/EPERM on every
+  // platform; chmod 000 does not deny reads on Windows, which made this test
+  // pass locally and fail in the Windows CI job.
+  await mkdir(file)
+  try {
+    const store = new Store(path)
+    await assert.rejects(() => store.load(), (error) => {
+      assert.equal(error.code, 'LEDGER_UNREADABLE')
+      assert.equal(error.status, 503)
+      assert.match(error.publicMessage, /账本无法读取/)
+      return true
+    })
+    // The boot self-check must never reach a save: Controller.start() awaits the
+    // ledger first, and no save may happen after a failed load.
+    const { Controller } = await import('../lib/controller.js')
+    let saves = 0
+    const controller = new Controller({ get: () => undefined, logger: { warn() {}, info() {}, error() {} } }, { dir: path })
+    controller.store.save = async () => { saves += 1 }
+    await assert.rejects(() => controller.start(), (error) => error.code === 'LEDGER_UNREADABLE')
+    assert.equal(saves, 0, 'a failed ledger read must never be followed by a save')
+  } finally {
+    await rm(file, { recursive: true, force: true })
+    await rename(originalFile, file)
+    assert.equal(await readFile(file, 'utf8'), original, 'the ledger file is byte-identical')
   }
 })

@@ -3,9 +3,13 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-3.2.0-blue.svg)](./package.json)
-[![DSH Engine](https://img.shields.io/badge/DSH-%3E%3D0.2.2--rc.1-0f172a.svg)](./package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-4.0.0-blue.svg)](./package.json)
+[![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+
+> **版本与兼容性** — 4.0.0 起本插件只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前；已在 DSH **0.3.0-rc.1 / 0.3.0-rc.2** 实测通过：加载、契约预检与宿主 E2E）。**不兼容旧内核（DSH < 0.3.0）**：4.0.0 不包含旧内核兼容代码，宿主会以 `incompatible-version` 拒绝加载。仍在使用 DSH < 0.3.0 的用户请继续使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)，不要安装 4.x。4.0.0 用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
+>
+> **Version compatibility** — Starting with 4.0.0 this plugin requires **DSH 0.3.x** (`engines.dsh: ^0.3.0-rc.1`: 0.3.0-rc.1 up to, but excluding, 0.4.0). It is **not compatible with older kernels (DSH < 0.3.0)**: 4.0.0 ships no legacy-kernel compatibility code, and the host refuses 4.x with `incompatible-version`. Users still on DSH < 0.3.0 must stay on [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0). 4.0.0 implements “hide models from the chat selector” as a host-side catalog projection; it no longer copies or patches the official model selection UI.
 
 ---
 
@@ -18,7 +22,7 @@
 - **「聊天输入框里的模型下拉菜单太长了，怎么隐藏不用的旧模型？」**  
   提供可视化的勾选面板，勾选哪个模型，对话下拉框就只显示哪个模型。
 - **「为什么这个模型发不了图片 / 上下文被截断 / 没有思考档位（Reasoning Effort）？」**  
-  自动结合**官方 API** 与 **[models.dev](https://models.dev)** 核对每个模型的上下文窗口（`contextWindow`）、最大输出（`maxTokens`）、输入模态（文本/图片/音频/视频/PDF）与推理档位（`low`/`medium`/`high` 等）。
+  自动结合**官方 API** 与 **[models.dev](https://models.dev)** 核对每个模型的上下文窗口（`contextWindow`）、最大输出（`maxTokens`）、输入模态（DSH 0.3 支持文本/图片）与推理档位（`low`/`medium`/`high` 等）。
 - **「海外模型（OpenAI / Claude / Gemini）需要走系统代理，国内模型直连，怎么配？」**  
   内置**系统代理智能分流开关**，按目标读取当前系统代理与绕过规则。支持的 HTTP/SSE 聊天可以独立使用这项能力。
 - **「供应商只支持某种特定协议（如 OpenAI Responses / Google Gemini / Anthropic），DSH 调用报错怎么办？」**  
@@ -37,7 +41,7 @@
 | **下拉菜单太臃肿** | 一个厂商动辄三四十个历史快照模型，全挤在聊天选择框里，找常用模型像大海捞针 | 在 **「模型管理」** 里像列购物清单一样打勾——只把你常用的主力模型留在对话下拉框 |
 | **模型参数拿不准** | 不知道新模型最大支持多少 Token、能不能看图、支持哪些推理档位，只能盲填 | 自动比对**官方接口**与 **models.dev**，发现参数冲突或缺漏时在 **「待确认模型信息」** 高亮提醒，一键采用候选值 |
 | **网络与协议折腾** | 海外接口直连超时，或者厂商接口协议与宿主默认协议不一致导致无法对话 | 一键开启 **「模型请求跟随系统代理」**，配合本地回环网关自动搞定协议转换 |
-| **怕改坏本地配置** | 手改 `config.yml` 怕把原有的 API Key 或其他配置冲掉 | **安全铁律**：只更新已配置供应商下的模型清单，**绝不擅自新增供应商键**；每次写入前自动备份快照，随时一键回滚 |
+| **怕改坏本地配置** | 手改 `config.yml` 怕把原有的 API Key 或其他配置冲掉 | **安全铁律**：只更新已配置供应商下的模型清单，**绝不擅自新增供应商键**；每次写入前自动保存脱敏配置快照（保留最近 20 份），便于人工比对与恢复 |
 
 ---
 
@@ -73,8 +77,8 @@
    - 自动标注可信度（`已核实` / `部分核实` / `字段差异` / `低可信度`），你手工改过并确认的值会被锁定保护，不会被后续自动同步冲掉。
 3. **本机协议转换网关（`127.0.0.1`）**：
    - 针对需要 `openai-responses`、`google-generative-ai` 等原生协议或特定推理档位参数的路由，在本地回环端口自动完成协议适配，不经过任何第三方中转服务器，API Key 始终只发往你配置的官方/上游地址。
-4. **快照保护与一键回滚**：
-   - 每次写回宿主配置前，自动在 `~/.dsh/model-sync/snapshots/` 保存变更前快照；如遇上游目录异常，可随时在「维护与诊断」中恢复到变更前状态。
+4. **写前快照保护**：
+   - 每次写回宿主配置前，自动在 `<profile>/model-sync/snapshots/`（例如 `~/.dsh/profiles/desktop/model-sync/snapshots/`）保存变更前的脱敏配置快照，保留最近 20 份，权限 0600。快照用于人工比对与恢复；**当前面板不提供一键恢复按钮**，如遇上游目录异常，请对照快照 JSON 在 DSH「设置 → 模型」中手工恢复，或先备份整个 profile 再操作。
 
 ---
 
@@ -93,18 +97,39 @@
 
 ## 🚀 安装与快速上手
 
-### 安装方式
+### 安装方式（DSH 0.3.x）
 
-桌面端使用 DSH 的插件管理，或从 GitHub 检出源码安装到已有的 Desktop profile。使用源码安装时，安装器将 profile 链接到当前目录，请将仓库放在长期保留的位置。
+4.0.0 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`；不兼容 DSH < 0.3.0，旧内核请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)）。安装使用 DSH 自带的插件管理，**不再使用 `link:` 链接安装，也不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`**（0.3.0 不读后者）。
 
-```bash
-git clone https://github.com/chen1pengvincent/dsh-model-sync-plugin.git
-cd dsh-model-sync-plugin
-node scripts/install.mjs --profile desktop
-node scripts/install.mjs --profile desktop --apply
+#### 方式一：插件管理安装（推荐）
+
+在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
+
+```
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.0/dsh-model-sync-4.0.0.tgz
 ```
 
-第一条安装命令预览变更，第二条应用变更。正常重启 DSH 后，打开「设置 → 模型管理」。旧版用户可查阅[升级说明](./docs/upgrading-from-0.x.md)。
+宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
+
+#### 方式二：源码/本地开发安装（仅源码仓库）
+
+以下命令仅在检出本仓库时可用（`scripts/dev/` 不随发布 tarball 分发），并默认面向 macOS 上安装的 DSH Desktop 应用（其他平台请先设置 `DSH_APP` 等环境变量）。
+
+```bash
+# 1. 打包（使用 DSH 自带的 Node/pnpm，产物写入 .local-builds/tgz/）
+node scripts/dev/pack.mjs
+
+# 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.0.0-local.<stamp>.tgz
+#    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
+
+# 3. 重启 DSH 后核对
+node scripts/dev/verify-local.mjs --live
+```
+
+安装/回滚前先 `node scripts/dev/snapshot-profile.mjs` 记录基线；回滚路径用 `node scripts/dev/rollback-local.mjs` 查看。完整脚本清单见 [docs/architecture.md](./docs/architecture.md) 与 [docs/DETAIL.md](./docs/DETAIL.md)。从旧版升级请查阅[升级说明](./docs/upgrading-from-0.x.md)。
+
+Release 安装后，插件目录只含运行所需文件，不含 `scripts/`、`test/` 或 `scripts/dev/`；开发与验收脚本请在源码仓库中运行。
 
 ### 三步上手
 
@@ -126,6 +151,8 @@ macOS 读取系统代理，Windows 读取当前用户的 Internet Settings，其
 
 首次维护建议使用 Node.js 24、npm 和命令行 OpenSSL。检出源码后执行以下命令。测试会创建临时 profile 和本地服务器，普通套件可以在没有 DSH、bili 和模型凭证的机器上运行。
 
+聊天出站只使用 Undici 的公共 API（`Agent`/`ProxyAgent`/`Pool`/`Dispatcher1Wrapper`），**同时支持并测试 Undici 7 与 8**（矩阵入口 `node scripts/dev/matrix.mjs --undici 7.30.1,8.12.4`，用例在 `test/transport.test.mjs`）。宿主缺少兼容副本时：直连/回环请求降级为宿主 fetch（`delegated`），需要代理的请求以 `transport-unavailable` 失败，绝不静默回退直连。
+
 ```bash
 npm ci
 npm test
@@ -133,7 +160,7 @@ npm test
 
 | 想修改的行为 | 从这里读起 | 先运行的回归 |
 | --- | --- | --- |
-| 模型目录、分页、字段来源与可见性 | [controller.js](./lib/controller.js)、[discovery.js](./lib/discovery.js)、[model-metadata.js](./lib/model-metadata.js)、[visibility.js](./lib/visibility.js) | `node --test test/check.test.mjs test/controller.test.mjs` |
+| 模型目录、分页、字段来源与可见性 | [controller.js](./lib/controller.js)、[discovery.js](./lib/discovery.js)、[catalog/model-metadata.js](./lib/catalog/model-metadata.js)、[visibility.js](./lib/visibility.js) | `node --test test/check.test.mjs test/controller.test.mjs` |
 | 代理选择与聊天流 | [proxy.js](./lib/proxy.js) 决定出口，[chat.js](./lib/egress/chat.js) 在宿主模型调用范围内建立连接 | `node --test test/proxy-policy.test.mjs test/chat-egress.test.mjs` |
 | 同机 bili 协作与恢复 | [supervise.js](./lib/egress/supervise.js) 协调声明，[execute.js](./lib/egress/execute.js) 写前记录、写后回读 | `node --test test/egress.test.mjs test/egress-adversarial.test.mjs` |
 | 显式协议转换网关 | [server.js](./lib/gateway/server.js) 接受本地请求，[http.js](./lib/http.js) 建立上游连接 | `node --test test/gateway-server.test.mjs test/gateway-route.test.mjs` |
@@ -151,7 +178,7 @@ export ELECTRON_RUN_AS_NODE=1
 "$DSH_APP/Contents/MacOS/DeepSeek Harness" scripts/verify.mjs --profile desktop
 ```
 
-`verify` 加上 `--url http://127.0.0.1:<宿主端口>` 可检查运行中的面板和供应商。原生 bili 测试在安装相应版本时启动隔离实例。验收时可从测试输出看到因缺少宿主或本机服务而跳过的项目。协议覆盖表、并发归属、持久化文件和恢复路径见[架构说明](./docs/architecture.md)。
+`verify` 加上 `--url http://127.0.0.1:<宿主端口>` 可检查运行中的面板和供应商。宿主的目录投影契约可用 `node scripts/contract-preflight.mjs`（或 `npm run contract`）在升级 DSH 后先跑一遍：它校验 `engines.dsh`、`models/catalog → modelController` 描述符与官方选择器的刷新事件。本地打包与传输矩阵分别用 `node scripts/dev/pack.mjs` 和 `node scripts/dev/matrix.mjs`（矩阵需要读取 app.asar 中的 undici 8 副本，请用 Electron-as-node 运行，脚本会自动切换到兼容环境）。原生 bili 测试在安装相应版本时启动隔离实例。验收时可从测试输出看到因缺少宿主或本机服务而跳过的项目。协议覆盖表、并发归属、持久化文件和恢复路径见[架构说明](./docs/architecture.md)。
 
 ---
 

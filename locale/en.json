@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Model Sync",
+    "description": "Auto-discover upstream model catalogs, calibrate context window / max tokens / modalities / reasoning efforts, and curate chat-selector visibility.",
+    "detail": "docs/DETAIL.md"
+  }
+}

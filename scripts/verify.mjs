@@ -10,7 +10,7 @@
  * Exit codes: 0 clean, 1 problems found, 2 could not inspect (missing profile).
  */
 
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -18,7 +18,7 @@ import { fileURLToPath } from 'node:url'
 
 import { locate, readConfigFile } from '../lib/bili.js'
 import { requestJson } from '../lib/http.js'
-import { format, inspectFiles, inspectView, merge } from '../lib/verify.js'
+import { format, inspectFiles, inspectView, inspectVisibility, merge } from '../lib/verify.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, '..')
@@ -68,7 +68,7 @@ function exists(path) {
 
 const USAGE = `用法: node scripts/verify.mjs [--url http://127.0.0.1:PORT] [--profile desktop] [--json]
 
-  不带 --url 时只检查磁盘上的安装（四处引用、账本、bili 里的代理键）。
+  不带 --url 时只检查磁盘上的安装（profile 引用、账本、bili 里的代理键）。
   带 --url 时再去问运行中的宿主，检查面板看到的数据是否自洽。`
 
 async function main() {
@@ -90,6 +90,12 @@ async function main() {
   const manifest = readJson(manifestPath)
   const statePath = join(profileDir, 'model-sync', 'state.json')
   const state = readJson(statePath)
+  let snapshots = []
+  try {
+    snapshots = readdirSync(join(profileDir, 'model-sync', 'snapshots')).filter((name) => name.endsWith('.json'))
+  } catch {
+    snapshots = []
+  }
   /** @type {any} */
   let lane
   /** @type {string | undefined} */
@@ -113,7 +119,15 @@ async function main() {
   // A disk-only check cannot identify a legacy declaration by its port:
   // the current listener may load another file with --config.
   const sameConfig = typeof lanePath === 'string' && state?.bili?.configIdentity === lanePath
-  let verdict = inspectFiles({ manifest, state, lane, sameConfig, source: SOURCE, packageName: PACKAGE, activationError })
+  let verdict = inspectFiles({
+    manifest,
+    state: state === undefined ? undefined : { ...state, snapshots },
+    lane,
+    sameConfig,
+    source: SOURCE,
+    packageName: PACKAGE,
+    activationError,
+  })
 
   const url = typeof args['url'] === 'string' ? args['url'].replace(/\/+$/, '') : undefined
   if (url !== undefined) {
@@ -138,6 +152,19 @@ async function main() {
         })
       } else {
         verdict = merge(verdict, inspectView(reply.json?.view))
+        if (Array.isArray(reply.json?.view?.hidden) && reply.json.view.hidden.length > 0) {
+          try {
+            const checked = await requestJson({ url: `${url}/model-sync/api/visibility-check`, timeoutMs: 8000, proxy: undefined })
+            verdict = merge(verdict, inspectVisibility(checked.status === 200 ? checked.json : undefined))
+          } catch (error) {
+            verdict = merge(verdict, {
+              ok: false,
+              failures: [{ area: 'providers', message: `读取目录过滤检查失败：${error instanceof Error ? error.message : String(error)}` }],
+              warnings: [],
+              notes: [],
+            })
+          }
+        }
       }
     } catch (error) {
       verdict = merge(verdict, {

@@ -133,6 +133,7 @@ async function mount(options = {}) {
   // here; everything else is a test seam (which card starts expanded).
   const element = () => runtime.react.createElement(Panel, { view: options.view, ...(options.props ?? {}) })
   const api = {
+    context,
     calls,
     tree: render(element(), runtime),
     text() {
@@ -418,4 +419,37 @@ test('the routing switch writes outbound even on a profile without bili', async 
   await toggle.props.onClick()
   const write = panel.calls.find(row => row.url.endsWith('/settings'))
   assert.deepEqual(JSON.parse(write.body), {outbound: {enabled: false}})
+})
+
+/* ─────────────── catalog projection status (design D1a, T3) ─────────────── */
+
+test('the panel explains an inactive catalog filter inline instead of asking for a restart', async () => {
+  const withFilter = (filter) => view({ visibilityFilter: filter })
+  const inactive = await mount({ view: withFilter({ installed: false, reason: 'binding', text: '模型目录服务的契约与预期不符' }) })
+  assert.match(inactive.text(), /对话下拉框过滤：未生效（模型目录服务的契约与预期不符）/)
+  assert.doesNotMatch(inactive.text(), /请重启 DSH 加载对话选择器适配/)
+  const active = await mount({ view: withFilter({ installed: true, reason: 'active', text: '已生效' }) })
+  assert.doesNotMatch(active.text(), /对话下拉框过滤/, 'an active projection renders no permanent status line')
+})
+
+test('saving visibility no longer touches the removed global selector ABI', async () => {
+  const json = (body) => ({
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    async json() { return body },
+  })
+  const panel = await mount({
+    view: view(),
+    props: { expandedProvider: 'alpha' },
+    fetch: async (url) => json(url.endsWith('/visibility')
+      ? { ok: true, hidden: [['alpha', 'm-one']] }
+      : { ok: true, view: view() }),
+  })
+  assert.equal(panel.context.__dshModelSyncHidden, undefined)
+  panel.toggle('m-one')
+  panel.click('保存模型选择')
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.ok(panel.calls.some(({ url }) => url.endsWith('/visibility')))
+  assert.equal(panel.context.__dshModelSyncHidden, undefined, 'the global ABI is gone')
 })

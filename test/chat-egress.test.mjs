@@ -67,7 +67,7 @@ function launchHost(t, dir, options, runtime = process.execPath) {
     XDG_STATE_HOME: dir,
     XDG_DATA_HOME: dir,
     PATH: process.env.PATH,
-    ELECTRON_RUN_AS_NODE: options.sdk ? '1' : process.env.ELECTRON_RUN_AS_NODE,
+    ELECTRON_RUN_AS_NODE: options.sdk || options.sdkDefault ? '1' : process.env.ELECTRON_RUN_AS_NODE,
     BILI_RECLAIM_FETCH_PATCH: options.reclaim ?? '1',
   }
   const child = spawn(runtime, [fixtureEntry, JSON.stringify({ ...options, profileDir })], {
@@ -561,6 +561,36 @@ test('two real CONNECT exits follow each generation and preserve TLS, body, head
       )
     },
   )
+
+  // The SDK-default Google client is the one pattern the plugin deliberately does not route:
+  // @google/genai injects its own per-request dispatcher, and a caller-provided dispatcher means
+  // "the caller owns the transport" (docs/architecture.md). Reported as `delegated`, with no
+  // managed CONNECT and no routing-policy read. Shipped pi-ai passes an explicit fetch, which is
+  // the pattern the previous subtest covers.
+  await t.test('the SDK-default Google client is reported as a delegated external transport', async (st) => {
+    const executable =
+      process.env.DSH_ELECTRON_BINARY ||
+      (process.versions.electron
+        ? process.execPath
+        : process.platform === 'darwin'
+          ? '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness'
+          : undefined)
+    if (!executable) return st.skip('set DSH_ELECTRON_BINARY to a DSH Electron executable')
+    try {
+      await access(executable)
+    } catch (error) {
+      if (process.env.DSH_ELECTRON_BINARY) throw error
+      return st.skip('set DSH_ELECTRON_BINARY to a DSH Electron executable')
+    }
+    const count = connects.length
+    const host = launchHost(st, dir, { sdkDefault: true, settings, certFile, proxy: second }, executable)
+    const message = await host.message
+    assert.equal(message.state, 'finished')
+    assert.deepEqual(message.protocols, ['google'])
+    assert.deepEqual(message.statuses, [{ kind: 'delegated' }])
+    assert.equal(message.externalRoutes, 0, 'delegation must not consult the routing policy')
+    assert.equal(connects.length, count, 'a delegated send creates no managed CONNECT')
+  })
 })
 
 test('abort and a blocked/broken proxy cannot fall back to the network', async (t) => {

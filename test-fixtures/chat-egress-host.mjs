@@ -24,6 +24,7 @@ if (options.certFile) {
 let captured
 let dispose
 let externalRoutes = 0
+let lastStatus
 function installPlugin() {
   dispose = installChatRouting(
     {
@@ -47,6 +48,7 @@ function installPlugin() {
         if (denied) throw new TypeError('simulated management failure')
         return true
       },
+      onStatus: (status) => { lastStatus = status },
     },
   )
 }
@@ -70,7 +72,47 @@ async function generate(fetchImpl, hold, body = 'fixture') {
   return text
 }
 
-if (options.sdk) {
+if (options.sdkDefault) {
+  // The SDK-default Google client uses no explicit `fetch`, so @google/genai injects its own
+  // per-request dispatcher. That is a caller-provided dispatcher: the documented contract is
+  // "the caller owns the transport", so the plugin reports `delegated` and does not route it.
+  // The base URL is directly reachable here on purpose: the assertion is about the transport
+  // decision, not about DNS or TLS. Shipped pi-ai passes an explicit fetch (see the `sdk` branch),
+  // which suppresses the injection and keeps the managed path.
+  const require = createRequire(join(process.resourcesPath, 'app.asar', 'dsh', 'package.json'))
+  const { GoogleGenAI } = require('@google/genai')
+  const http = await import('node:http')
+  let served = 0
+  const server = http.createServer((request, response) => {
+    served++
+    request.resume()
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    response.end('data: {"candidates":[{"content":{"parts":[{"text":"sdk-ok"}],"role":"model"}}]}\r\n\r\n')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${server.address().port}`
+  installPlugin()
+  const google = new GoogleGenAI({ apiKey: 'local-fixture', httpOptions: { baseUrl: base, apiVersion: 'v1beta' } })
+  try {
+    const statuses = []
+    const stream = hook({ provider: 'google', model: 'fixture' }, () =>
+      (async function* () {
+        yield* await google.models.generateContentStream({ model: 'fixture', contents: 'local fixture' })
+      })(),
+    )
+    let text = ''
+    for await (const part of stream) text += JSON.stringify(part)
+    assert.match(text, /sdk-ok/)
+    assert.equal(lastStatus?.kind, 'delegated')
+    assert.equal(externalRoutes, 0, 'a delegated send must not consult the routing policy')
+    assert.equal(served, 1)
+    statuses.push(lastStatus)
+    process.send({ state: 'finished', protocols: ['google'], statuses, externalRoutes })
+  } finally {
+    dispose()
+    await new Promise((resolve) => server.close(resolve))
+  }
+} else if (options.sdk) {
   const require = createRequire(join(process.resourcesPath, 'app.asar', 'dsh', 'package.json'))
   const { GoogleGenAI } = require('@google/genai')
   const { OpenAI } = require('openai')
@@ -78,11 +120,13 @@ if (options.sdk) {
   const credentials = { apiKey: 'local-fixture', maxRetries: 0 }
   const base = settings.google.baseURL
   const messages = [{ role: 'user', content: 'local fixture' }]
-  // Gemini constructs its client before installation. The other adapters use clients created
-  // from within the active llm/stream. Both patterns are used in the shipped application.
+  // The shipped pi-ai Google adapter constructs its client with an explicit fetch
+  // (`{ fetch: fetch ?? globalThis.fetch }`), which is what suppresses @google/genai's injected
+  // per-request dispatcher. Reproduce that production pattern here; the SDK-default pattern is
+  // covered by the delegated subtest above.
   const google = new GoogleGenAI({
     apiKey: credentials.apiKey,
-    httpOptions: { baseUrl: base, apiVersion: 'v1beta' },
+    httpOptions: { baseUrl: base, apiVersion: 'v1beta', fetch: (...args) => globalThis.fetch(...args) },
   })
   const runs = [
     ['google', () => google.models.generateContentStream({ model: 'fixture', contents: 'local fixture' })],
