@@ -1,5 +1,12 @@
 # 版本记录
 
+## 4.0.1 — 2026-12-18
+
+- **DSH 0.3.0-rc.4 回归**：使用 RC4 自带的 Node 24.22.3 通过 608 项测试（592 通过、16 项条件跳过、0 失败）；Electron-as-node + app.asar 口径 608 项（604 通过、4 项条件跳过、0 失败）。contract preflight 与真实 RC4 宿主 shadow E2E 通过（host 41/41、隐藏模型投影 33/33、client boot 49/49）。
+- **架构治理**：`DEFAULT_SCHEDULE` 收敛到 `lib/state.js` 的单一冻结定义，`emptyState()` 每次克隆独立 schedule；`nextScheduledAt` 的缺省小时回退也使用同一常量。新增 `test/architecture.test.mjs` 与 state 隔离用例，覆盖已解析/无环的静态与字面量动态 import、protocol/client 依赖边界与 Windows 路径；新增 `docs/architecture-governance.md`。
+- **文档**：README 的 RC4 声明、版本徽章、0.3.x 路由与固定安装 URL 同步到 v4.0.1；`docs/upgrading-from-0.x.md` 的安装 URL 同步；治理文档的测试计数与模块图按实际提交/代码校正。
+- 无用户可见行为变化；兼容边界仍为 DSH 0.3.x（`engines.dsh: ^0.3.0-rc.1`），旧内核留在 v3.2.0。
+
 ## 4.0.0 — 2026-12-15
 
 - **仅支持 DSH 0.3.x**：`engines.dsh` 改为 `^0.3.0-rc.1`（0.3.0-rc.1 起、0.4.0 之前；已在 DSH 0.3.0-rc.1 / 0.3.0-rc.2 实测加载、契约预检与宿主 E2E 通过）。**不兼容旧内核（DSH < 0.3.0）**，旧内核用户请继续使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)。

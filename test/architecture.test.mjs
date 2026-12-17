@@ -2,7 +2,7 @@
 
 import assert from 'node:assert/strict'
 import { readdir, readFile } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
+import { dirname, relative, resolve, sep } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -18,13 +18,28 @@ async function javascriptFiles(directory) {
   return files.flat()
 }
 
+/** Forward-slash module names keep the boundary assertions platform independent. */
+function moduleName(file) {
+  return relative(ROOT, file).split(sep).join('/')
+}
+
+/** Drop comments so examples in documentation are never read as imports. */
+function code(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+}
+
+/** Static imports/re-exports and literal dynamic imports. */
 function specifiers(source) {
   const found = []
+  const text = code(source)
   for (const pattern of [
-    /(?:^|\n)\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
-    /(?:^|\n)\s*export\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g,
+    /(?:^|[;\n])\s*import\s+(?:[^'"]*?\s+from\s+)?['"]([^'"]+)['"]/g,
+    /(?:^|[;\n])\s*export\s+[^'"]*?\s+from\s+['"]([^'"]+)['"]/g,
+    /\bimport\s*\(\s*['"]([^'"]+)['"]\s*\)/g,
   ]) {
-    for (const match of source.matchAll(pattern)) found.push(match[1])
+    for (const match of text.matchAll(pattern)) found.push(match[1])
   }
   return found
 }
@@ -33,13 +48,13 @@ async function moduleGraph() {
   const files = await javascriptFiles(resolve(ROOT, 'lib'))
   const graph = new Map()
   for (const file of files) {
-    const name = file.slice(ROOT.length + 1)
+    const name = moduleName(file)
     const edges = []
     for (const specifier of specifiers(await readFile(file, 'utf8'))) {
       if (!specifier.startsWith('.')) continue
       const target = resolve(dirname(file), specifier)
       assert.equal(files.includes(target), true, `${name} has an unresolved relative import: ${specifier}`)
-      edges.push(target.slice(ROOT.length + 1))
+      edges.push(moduleName(target))
     }
     graph.set(name, edges.sort())
   }
@@ -68,6 +83,14 @@ test('production module imports stay resolved and acyclic', async () => {
 
 test('protocol translation and the browser bundle retain their dependency boundaries', async () => {
   const graph = await moduleGraph()
+  const protocol = await readFile(resolve(ROOT, 'lib/gateway/protocol.js'), 'utf8')
+  const client = await readFile(resolve(ROOT, 'lib/client.js'), 'utf8')
+  // The translator imports only protocol vocabulary; the browser bundle has no
+  // module imports and reaches React only through its injected `require` host.
+  assert.deepEqual(specifiers(protocol), ['./protocols.js'])
+  assert.equal(/\brequire\s*\(/.test(code(protocol)), false)
+  assert.deepEqual(specifiers(client), [])
+  assert.deepEqual([...code(client).matchAll(/\brequire\s*\(\s*['"]([^'"]+)['"]\s*\)/g)].map((match) => match[1]), ['react'])
   assert.deepEqual(graph.get('lib/gateway/protocol.js'), ['lib/gateway/protocols.js'])
   assert.deepEqual(graph.get('lib/client.js'), [])
 })

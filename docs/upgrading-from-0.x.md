@@ -17,7 +17,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.0/dsh-model-sync-4.0.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.1/dsh-model-sync-4.0.1.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH。

@@ -24,18 +24,19 @@ lib/index.js (composition and activation failure policy)
   │   └─ gateway/* + plan.js (protocol gateway and reversible edits)
   ├─ catalog-visibility.js (fail-open host catalog projection)
   ├─ egress/chat.js (scoped transport interception)
-  └─ api.js → controller.js (exact HTTP API)
+  ├─ catalog/models-dev.js (upstream models.dev catalog loader)
+  └─ api.js (exact HTTP API; dispatches to the controller)
 lib/client.js (standalone browser bundle; no host-module imports)
 ```
 
-The production module graph has no cycles and no unresolved relative imports. `gateway/protocol.js` is intentionally I/O-free and imports only protocol vocabulary. The controller is large because it coordinates several transactional workflows; extracting shallow wrappers around its methods would reduce locality rather than improve it.
+The production module graph (static imports and literal dynamic imports) has no cycles and no unresolved relative imports. `gateway/protocol.js` is intentionally I/O-free and imports only protocol vocabulary; `client.js` has no module imports and reaches React only through its injected `require`. The controller is large because it coordinates several transactional workflows; extracting shallow wrappers around its methods would reduce locality rather than improve it.
 
 ## State ownership
 
 | State or rule | Authoritative owner | Consumers |
 | --- | --- | --- |
 | Ledger schema, defaults, normalization, snapshots | `lib/state.js` | Controller, verification |
-| Hidden model pairs and visibility edits | `lib/visibility.js` | Controller and catalog projection |
+| Hidden model pairs and visibility edits | `lib/visibility.js` | Controller (passes hidden pairs into the catalog projection) |
 | Catalog filtering and fail-open diagnostics | `lib/catalog-visibility.js` | Composition root, controller diagnostics |
 | Host validation/error taxonomy | `lib/host/errors.js` | Controller and HTTP boundary |
 | Protocol names accepted by the gateway | `lib/gateway/protocols.js` | Gateway and server |
@@ -53,14 +54,14 @@ The two `PROTOCOLS` lists have different jobs and ordering: one defines gateway 
 
 ## Progress
 
-- **Batch 1 — schedule SSOT:** moved the canonical default into `state.js`, migrated the controller, removed the parallel declaration and added mutation-isolation coverage. Full suite: 606 tests, 590 passed, 16 conditionally skipped, none failed.
-- **Batch 2 — enforceable boundaries:** added dependency-graph checks for resolved imports and cycles, plus fixed dependency contracts for the pure protocol translator and standalone browser bundle. Full suite: 608 tests, 592 passed, 16 conditionally skipped, none failed.
+- **Batch 1 — schedule SSOT:** moved the canonical default into `state.js`, migrated the controller and removed the parallel declaration. Full suite: 605 tests, 589 passed, 16 conditionally skipped, none failed (the baseline count; no tests changed in this batch).
+- **Batch 2 — enforceable boundaries and schedule isolation:** added mutation-isolation coverage for `emptyState()`/`DEFAULT_SCHEDULE`, dependency-graph checks for resolved and acyclic static and literal dynamic imports, and fixed dependency contracts for the pure protocol translator and standalone browser bundle. Full suite: 608 tests, 592 passed, 16 conditionally skipped, none failed.
 
 ## Optimization pool
 
 | Priority | Candidate | Disposition |
 | --- | --- | --- |
-| Done | Keep the production import graph acyclic and the protocol translator I/O-free | `test/architecture.test.mjs` now enforces the boundaries |
+| Done | Keep the production import graph acyclic and the protocol translator I/O-free | `test/architecture.test.mjs` enforces resolved/acyclic static and literal dynamic imports plus the protocol/client boundaries |
 | Medium | Split controller workflows | Only after a workflow with independent state ownership can be extracted without forwarding the whole controller |
 | Low | Share the Anthropic API version literal | Defer; a one-constant dependency between discovery and gateway would worsen coupling |
 | Rejected | Merge same-named helpers or protocol lists | Different semantics; merging would hide real domain distinctions |
