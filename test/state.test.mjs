@@ -13,11 +13,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { Store } from '../lib/state.js'
+import { DEFAULT_SCHEDULE, Store, emptyState } from '../lib/state.js'
 
 async function dir() {
   return await mkdtemp(join(tmpdir(), 'model-sync-state-'))
 }
+
+test('schedule defaults have one immutable source and each ledger owns its copy', () => {
+  const first = emptyState()
+  const second = emptyState()
+  assert.deepEqual(first.schedule, DEFAULT_SCHEDULE)
+  assert.equal(Object.isFrozen(DEFAULT_SCHEDULE), true)
+  assert.notEqual(first.schedule, DEFAULT_SCHEDULE)
+  assert.notEqual(first.schedule, second.schedule)
+  first.schedule.hour = 23
+  assert.equal(second.schedule.hour, 9)
+  assert.equal(DEFAULT_SCHEDULE.hour, 9)
+})
 
 test('a fresh directory loads as an empty ledger', async () => {
   const path = await dir()
