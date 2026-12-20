@@ -126,7 +126,7 @@ function initialState(dir) {
     document: {
       [PIAI]: {
         providers: {
-          google: { apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, models: [{ id: 'gemini-4-argon' }] },
+          google: { api: 'google-generative-ai', apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, models: [{ id: 'gemini-4-argon' }] },
         },
       },
     },
@@ -276,7 +276,7 @@ test('a newly enabled schedule waits for the next local hour and a restart catch
   let calls = 0
   second.list = async () => {
     calls++
-    return { models: [{ id: 'gemini-4-argon', name: 'New' }] }
+    return { api: 'google-generative-ai', models: [{ id: 'gemini-4-argon', name: 'New' }] }
   }
   await second.start()
   assert.equal(second.timer.delay, 1500)

@@ -1501,3 +1501,22 @@ test('a failed temporary update still reports other committed changes accurately
   assert.deepEqual(controller.visibility(), before)
   assert.equal(probes.length, 0)
 })
+
+test('an unrelated fallback catalog cannot edit inherited or temporary models via their shared IDs', async t => {
+  const { controller, document, writes } = await isolated(t)
+  const { adopted } = await controller.adoptModel({ ...candidate, changes: {} })
+  const before = structuredClone(document)
+  assert.equal(before[PIAI].providers[adopted.provider].api, 'openai-completions')
+  controller.list = async () => ({
+    api: 'anthropic-messages', complete: true,
+    models: [FLASH, FAST].map(id => ({ id, name: 'New name on a different protocol', maxTokens: 77777 })),
+  })
+  for (const method of ['applyUpstream', 'runScheduledCheck']) {
+    const { sync } = await controller[method]()
+    assert.equal(sync.updated, 0)
+    assert.equal(sync.skipped, 4)
+    assert.deepEqual(sync.details[0].skipReasons, [{ reason: '调用路径或协议不匹配', count: 4 }])
+    assert.deepEqual(document, before)
+    assert.equal(writes.length, 1, 'the only write was the initial manual adoption')
+  }
+})

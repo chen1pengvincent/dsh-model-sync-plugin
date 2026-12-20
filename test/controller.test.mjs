@@ -142,7 +142,7 @@ test('4.1.2 compares every source independently and a 200K manual limit survives
   const model = { id, name: '旧名称', contextWindow: 2_000_000, maxTokens: 200_000, input: ['text'] }
   const touched = []
   const { controller, document, dir, writes } = await controllerFor({
-    googleModels: [model], onVisibilityChanged: (providers) => touched.push(providers),
+    googleProfile: { api: 'openai-completions' }, googleModels: [model], onVisibilityChanged: (providers) => touched.push(providers),
   })
   t.after(() => rm(dir, { recursive: true, force: true }))
   controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
@@ -205,11 +205,11 @@ test('4.1.2 compares every source independently and a 200K manual limit survives
 test('4.1.2 upstream image-only and explicit reasoning-off survive parsing, comparisons and follow', async t => {
   const id = 'sample'
   const model = { id, contextWindow: 16000, maxTokens: 2000, input: ['text'], reasoningEfforts: { low: 'low' } }
-  const { controller, document, dir } = await controllerFor({ googleModels: [model] })
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
   t.after(() => rm(dir, { recursive: true, force: true }))
   controller.nativeCatalog = async () => [model]
   const published = { id, input_modalities: ['image'], reasoning: false }
-  controller.list = async () => ({ models: readListing({ data: [published] }) })
+  controller.list = async () => ({ api: 'google-generative-ai', models: readListing({ data: [published] }) })
   const row = async () => (await controller.view()).review.models.find((item) => item.id === id)
   await controller.check({ provider: 'google' })
   const before = await row()
@@ -292,10 +292,10 @@ test('4.1.2 a revert verifies the preview and only releases the owning route’s
 
 test('4.1.2 keeping one discrepancy does not acknowledge others or unlock an external edit', async t => {
   const model = { id: 'sample', contextWindow: 16000, maxTokens: 2000, input: ['text'] }
-  const { controller, document, dir } = await controllerFor({ googleModels: [model] })
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
   t.after(() => rm(dir, { recursive: true, force: true }))
   const offered = { ...model, contextWindow: 32000, maxTokens: 8000 }
-  controller.list = async () => ({ models: [offered] })
+  controller.list = async () => ({ api: 'google-generative-ai', models: [offered] })
   controller.nativeCatalog = async () => [{ ...model, maxTokens: 5000 }]
   const row = async () => (await controller.view()).review.models.find((item) => item.id === model.id)
   await controller.check({ provider: 'google' })
@@ -456,10 +456,10 @@ test('4.1.2 rejected provider readings cannot authorize additions, and ignored c
 
 test('4.1.2 legacy names cannot follow a different source with the same provider and model ID', async t => {
   const model = { id: 'one', name: 'Old' }
-  const { controller, document, dir } = await controllerFor({ googleModels: [model] })
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
   t.after(() => rm(dir, { recursive: true, force: true }))
   let name = 'Old'
-  controller.list = async () => ({ models: [{ ...model, name }] })
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ ...model, name }] })
   await controller.check({ provider: 'google' })
   controller.metadataRecord('google', 'one').name = 'Old'
   document[PIAI].providers.google.baseURL = 'https://replacement.example/v1'
@@ -471,14 +471,14 @@ test('4.1.2 legacy names cannot follow a different source with the same provider
 
 test('4.1.2 a suppressed settings mutation cannot publish a successful edit or pin', async t => {
   const model = { id: 'one', contextWindow: 30000 }
-  const { controller, dir, settings } = await controllerFor({ googleModels: [model] })
+  const { controller, dir, settings } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
   t.after(() => rm(dir, { recursive: true, force: true }))
   const before = (await controller.view()).review.models.find((item) => item.id === model.id)
   settings.mutate = async () => {}
   await assert.rejects(controller.saveReview({ ...before, changes: { maxTokens: { value: 5000 } } }), /与预览不一致/)
   assert.equal(controller.metadataState().records.google, undefined)
   assert.deepEqual(controller.metadataState().logs, [])
-  controller.list = async () => ({ models: [{ ...model, maxTokens: 5000 }] })
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ ...model, maxTokens: 5000 }] })
   const result = await controller.runScheduledCheck({ provider: 'google' })
   assert.match(result.sync.incomplete[0].reason, /与预览不一致/)
   assert.equal(result.sync.updated, 0)
@@ -499,7 +499,7 @@ test('one-click rereads all providers and writes only fresh, compatible, unlocke
   const addresses = []
   controller.list = async ({ baseURL }) => {
     addresses.push(baseURL)
-    return { models: baseURL === GOOGLE_BASE ? [structuredClone(offered), { id: 'new' }] : [{ id: 'deepseek-chat', name: 'Old' }] }
+    return { api: baseURL === GOOGLE_BASE ? 'google-generative-ai' : 'deepseek-models', models: baseURL === GOOGLE_BASE ? [structuredClone(offered), { id: 'new' }] : [{ id: 'deepseek-chat', name: 'Old' }] }
   }
   // A forged mode or reason on either public read path never enables writes.
   await controller.check({ applyUpdates: true, reason: 'schedule' })
@@ -545,7 +545,7 @@ test('one-click rereads all providers and writes only fresh, compatible, unlocke
 test('batch and scheduler skip incomplete or ambiguous evidence, route mismatches and invalid limits', async t => {
   const id = 'sample'
   const { controller, document, dir } = await controllerFor({
-    googleModels: [{ id, maxTokens: 4000 }, { id: 'ambiguous' }, { id: 'origin' }],
+    googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id, maxTokens: 4000 }, { id: 'ambiguous' }, { id: 'origin' }],
     deepseek: { models: [{ id: 'deepseek-chat' }], maxTokens: 1000 },
   })
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -561,7 +561,7 @@ test('batch and scheduler skip incomplete or ambiguous evidence, route mismatche
     assert.equal(sync.updated, 0)
     assert.equal(document[PIAI].providers.google.models[0].name, undefined)
   }
-  controller.list = async ({ baseURL }) => ({ models: baseURL === GOOGLE_BASE
+  controller.list = async ({ baseURL }) => ({ api: baseURL === GOOGLE_BASE ? 'google-generative-ai' : 'deepseek-models', models: baseURL === GOOGLE_BASE
     ? [offered, { id: 'ambiguous', api: 'anthropic-messages', name: 'Wrong protocol' },
       { id: 'origin', baseURL: 'https://other.example/v1', name: 'Wrong origin' }]
     : [{ id: 'deepseek-chat', maxTokens: 2000, name: 'Valid', reasoningEfforts: { high: 'high' } }] })
@@ -580,14 +580,14 @@ test('batch and scheduler skip incomplete or ambiguous evidence, route mismatche
 })
 
 test('a batch skips gateway-managed routes and detects layer changes during the snapshot', async t => {
-  const { controller, document, dir, writes } = await controllerFor({ googleModels: [{ id: 'sample' }] })
+  const { controller, document, dir, writes } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id: 'sample' }] })
   t.after(() => rm(dir, { recursive: true, force: true }))
   const profile = document[PIAI].providers.google
   profile.baseURL = 'http://127.0.0.1:41234/g/google'
   controller.store.data.gateway = {
     entries: { google: { routeId: 'google', routedPort: 41234, previousBaseURL: GOOGLE_BASE } },
   }
-  controller.list = async () => ({ models: [{ id: 'sample', contextWindow: 10000 }] })
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ id: 'sample', contextWindow: 10000 }] })
   const run = () => controller.runScheduledCheck({ provider: 'google' })
   assert.match((await run()).sync.incomplete[0].reason, /网关托管/)
   profile.baseURL = GOOGLE_BASE
@@ -598,9 +598,9 @@ test('a batch skips gateway-managed routes and detects layer changes during the 
 })
 
 test('a cancelled batch cannot start a settings edit after snapshotting', async t => {
-  const { controller, dir, writes } = await controllerFor({ googleModels: [{ id: 'sample' }] })
+  const { controller, dir, writes } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id: 'sample' }] })
   t.after(() => rm(dir, { recursive: true, force: true }))
-  controller.list = async () => ({ models: [{ id: 'sample', contextWindow: 10000 }] })
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ id: 'sample', contextWindow: 10000 }] })
   const abort = new AbortController()
   controller.snapshotMetadata = async () => {
     await assert.rejects(controller.applyUpstream(), { status: 409 })
@@ -617,7 +617,7 @@ test('explicit names and old records require matching route and source proof bef
   }))
   const bare = { id: 'bare', name: 'Mine' }
   const models = [bare, ...legacy.map(({ model }) => model)]
-  const { controller, document, dir } = await controllerFor({ googleModels: models })
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: models })
   t.after(() => rm(dir, { recursive: true, force: true }))
   const target = await controller.freshTarget('google', PIAI)
   for (const { source, model } of legacy) {
@@ -628,7 +628,7 @@ test('explicit names and old records require matching route and source proof bef
     }
   }
   const run = async name => {
-    controller.list = async () => ({ models: models.map(({ id }) => ({
+    controller.list = async () => ({ api: 'google-generative-ai', models: models.map(({ id }) => ({
       id, name, ...(id === bare.id ? {} : { maxTokens: 20_000 }),
     })) })
     return controller.runScheduledCheck({ provider: 'google' })
@@ -816,7 +816,7 @@ test('a listing for an old endpoint cannot be applied after the route changes', 
 
 test('a skipped provider does not repeat the previous provider’s update count', async () => {
   const id = 'sample'
-  const { controller, dir, writes } = await controllerFor({ googleModels: [{ id }] })
+  const { controller, dir, writes } = await controllerFor({ googleProfile: { api: 'openai-completions' }, googleModels: [{ id }] })
   try {
     controller.proxyState = async () => ({ enabled: false, available: false })
     controller.list = async ({ baseURL }) => ({
