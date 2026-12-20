@@ -704,6 +704,126 @@ test('unfinished edits and previews block refresh and bulk updates without dropp
   assert.equal(panel.calls.length, 0)
 })
 
+function managementInput(panel, label, value) {
+  const input = findAll(panel.tree, (node) => node.type === 'input' && node.props['aria-label'] === label)[0]
+  assert.ok(input, label)
+  if (value === undefined) return input.props.value
+  assert.ok(!input.props.disabled, label)
+  input.props.onChange({ target: { value } })
+  panel.rerender()
+}
+
+test('nested history jumps preserve both unsaved edits and the original new model', async () => {
+  const payload = managementFixture()
+  const first = payload.review.models[0]
+  payload.review.models.push({ ...first, id: 'second' })
+  payload.review.history = payload.review.models.map(({ id, provider }) => ({ model: id, provider, title: id, type: 'field' }))
+  const panel = await mount({ view: payload })
+  panel.click('模型管理 1')
+  panel.click('＋ 新增模型')
+  managementInput(panel, '模型 ID', 'manual-xyz')
+  panel.click('同步历史')
+  panel.click('查看模型信息')
+  clickAria(panel, '修改输入能力')
+  panel.toggle('图像')
+  panel.click('查看相关记录')
+  panel.click('查看模型信息')
+  assert.equal(panel.checkbox('图像').props.checked, true, 'returning to the same row keeps its editor')
+  panel.click('同步历史')
+  panel.click('查看模型信息', 1)
+  await confirmPanel(panel, '返回未完成的编辑')
+  assert.equal(panel.checkbox('图像').props.checked, true)
+  panel.click('加入草稿')
+  await confirmPanel(panel, '返回未完成的编辑')
+  assert.equal(managementInput(panel, '模型 ID'), 'manual-xyz')
+  assert.match(panel.text(), /2 份草稿/)
+  panel.click('取消新增')
+  assert.match(panel.text(), /1 份草稿/)
+  assert.equal(panel.calls.length, 0)
+})
+
+test('a disappeared candidate draft can be discarded explicitly without clearing a paused new model', async () => {
+  const payload = managementFixture()
+  payload.review.history = [{ model: 'm-one-fast', provider: 'alpha', type: 'field', title: 'record' }]
+  const latest = structuredClone(payload)
+  latest.review.models = []
+  const panel = await mount({ view: payload, fetch: async (url) => {
+    if (url.endsWith('/adopt')) throw new Error('目标已变化')
+    return jsonResponse({ ok: true, view: latest })
+  } })
+  panel.click('模型管理 1')
+  panel.click('＋ 新增模型')
+  managementInput(panel, '模型 ID', 'later')
+  panel.click('同步历史')
+  panel.click('查看模型信息')
+  clickAria(panel, '修改输入能力')
+  panel.toggle('图像')
+  panel.click('加入草稿')
+  panel.click('预览临时接入')
+  await confirmPanel(panel)
+  panel.click('返回目录')
+  assert.match(panel.text(), /alpha \/ m-one-fast 已不在目录中/)
+  assert.match(panel.text(), /2 份草稿/)
+  assert.equal(panel.buttons('检查上游')[0].props.disabled, true)
+  await confirmPanel(panel, '放弃这份失效草稿')
+  assert.match(panel.text(), /1 份草稿/)
+  assert.equal(panel.buttons('放弃这份失效草稿').length, 0)
+  await confirmPanel(panel, '返回未完成的编辑')
+  assert.equal(managementInput(panel, '模型 ID'), 'later')
+  panel.click('取消新增')
+  for (const label of ['检查上游', '一键应用所有上游更新']) assert.equal(panel.buttons(label)[0].props.disabled, false)
+  assert.equal(panel.calls.length, 2)
+})
+
+test('a new model must recheck a revised source and cannot silently move to another provider', async () => {
+  for (const removed of [false, true]) {
+    const payload = managementFixture()
+    payload.providers[0].revision = 7
+    const latest = structuredClone(payload)
+    Object.assign(latest.providers[0], { revision: 8, baseURL: 'https://alpha.test/v2' })
+    latest.providers[1].allowAdopt = true
+    if (removed) latest.providers.shift()
+    const panel = await mount({ view: payload, fetch: async (url, init) => {
+      if (url.endsWith('/adopt') && JSON.parse(init.body).revision === 7) throw new Error('配置已变化')
+      return jsonResponse({ ok: true, view: latest })
+    } })
+    panel.click('模型管理 1')
+    panel.click('＋ 新增模型')
+    managementInput(panel, '模型 ID', 'manual-xyz')
+    managementInput(panel, '调用地址', 'https://alpha.test/custom')
+    for (const [field, value] of [['上下文窗口', '10000'], ['最大输出', '500']]) {
+      clickAria(panel, '修改' + field)
+      managementInput(panel, field, value)
+      panel.click('加入草稿')
+    }
+    panel.click('预览临时接入')
+    await confirmPanel(panel)
+    assert.equal(panel.buttons('确认保存')[0].props.disabled, true)
+    panel.click('返回配置')
+    assert.equal(panel.buttons('预览临时接入')[0].props.disabled, true)
+    assert.equal(managementInput(panel, '模型 ID'), 'manual-xyz')
+    assert.equal(managementInput(panel, '调用地址'), 'https://alpha.test/custom')
+    assert.equal(panel.calls.length, 2)
+    if (removed) {
+      assert.match(panel.text(), /原供应商已不可用/)
+      assert.equal(panel.buttons('按最新配置重新核对').length, 0)
+      const provider = findAll(panel.tree, (node) => node.props['aria-label'] === '新增到供应商')[0]
+      assert.equal(provider.props.disabled, true)
+      assert.equal(provider.props.value, 'alpha')
+      assert.doesNotMatch(textOf(provider), /locked/)
+      continue
+    }
+    assert.match(panel.text(), /https:\/\/alpha\.test\/v2/)
+    await confirmPanel(panel, '按最新配置重新核对')
+    await confirmPanel(panel, '预览临时接入')
+    assert.equal(panel.calls.length, 2, 'rechecking and previewing are local')
+    await confirmPanel(panel)
+    const requests = panel.calls.filter(({ body }) => body).map(({ body }) => JSON.parse(body))
+    assert.deepEqual(requests.map(({ revision }) => revision), [7, 8])
+    assert.deepEqual(requests[1], { ...requests[0], revision: 8 })
+  }
+})
+
 test('management schedule updates the existing shared setting without also applying or probing', async () => {
   let payload = { ...managementFixture(), schedule:{enabled:false,hour:13} }
   const panel = await mount({ view:payload, fetch:async (url, init)=>{
