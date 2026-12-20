@@ -3,22 +3,22 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-4.0.1-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-4.1.0-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-> **版本与兼容性** — 4.0.x 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前）。DSH **0.3.0-rc.1 / 0.3.0-rc.2** 已通过加载、契约预检与宿主 E2E；**0.3.0-rc.4** 已使用其自带 **Node 24.22.3** 完成 608 项回归（592 通过、16 项条件跳过、0 失败）。4.0.x 不包含旧内核兼容代码，宿主会以 `incompatible-version` 拒绝不兼容安装。它用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
+> **版本与兼容性** — 4.1.x 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前）。DSH **0.3.0-rc.1 / 0.3.0-rc.2** 已通过加载、契约预检与宿主 E2E；**0.3.0-rc.4** 已使用其自带 **Node 24.22.3** 完成 **631 项回归**（615 通过、16 项条件跳过、0 失败），并在真实 rc.4 影子宿主上完成临时接入/临时修正端到端验证。4.1.x 不包含旧内核兼容代码，宿主会以 `incompatible-version` 拒绝不兼容安装。它用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
 >
 > **按内核选择固定版本 / Choose the release pinned to your kernel：**
 >
 > | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 > | :--- | :--- | :--- |
-> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.0.1** | [dsh-model-sync-4.0.1.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.1/dsh-model-sync-4.0.1.tgz) |
-> | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.2.0** | [dsh-model-sync-3.2.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.2.0/dsh-model-sync-3.2.0.tgz) |
+> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.0** | [dsh-model-sync-4.1.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz) |
+> | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.0.1。
+> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.0。
 >
-> **Version compatibility / routing:** Use **v4.0.1** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.2.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. DSH 0.3.0-rc.4 passes 608 tests (592 passed, 16 conditionally skipped, 0 failed) with its bundled Node 24.22.3. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.0.1.
+> **Version compatibility / routing:** Use **v4.1.0** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. DSH 0.3.0-rc.4 passes 631 tests (615 passed, 16 conditionally skipped, 0 failed) with its bundled Node 24.22.3. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.0.
 
 ---
 
@@ -108,24 +108,24 @@
 
 ### 安装方式（DSH 0.3.x）
 
-4.0.x 只支持 **0.3.0-rc.1 ≤ DSH < 0.4.0**（`engines.dsh: ^0.3.0-rc.1`）；旧 0.2.x 内核请按上表使用 v3.2.0 固定安装包。安装使用 DSH 自带的插件管理，**不再使用 `link:` 链接安装，也不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`**（0.3.0 不读后者）。
+4.1.x 只支持 **0.3.0-rc.1 ≤ DSH < 0.4.0**（`engines.dsh: ^0.3.0-rc.1`）；旧 0.2.x 内核请按上表使用 v3.3.0 固定安装包。安装使用 DSH 自带的插件管理，**不再使用 `link:` 链接安装，也不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`**（0.3.0 不读后者）。
 
 #### 方式一：插件管理安装（推荐）
 
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.1/dsh-model-sync-4.0.1.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
 
 #### 旧内核安装（0.2.2-rc.1 ≤ DSH < 0.3.0-0）
 
-旧 0.2.x 内核请使用 **v3.2.0 固定地址**，不要安装 4.x，也不要用 `latest`、`main` 或无版本 Git 地址代替：
+旧 0.2.x 内核请使用 **v3.3.0 固定地址**，不要安装 4.x，也不要用 `latest`、`main` 或无版本 Git 地址代替：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.2.0/dsh-model-sync-3.2.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
 ```
 
 #### 方式二：源码/本地开发安装（仅源码仓库）
@@ -137,7 +137,7 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.2
 node scripts/dev/pack.mjs
 
 # 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
-plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.0.1-local.<stamp>.tgz
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.0-local.<stamp>.tgz
 #    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
 
 # 3. 重启 DSH 后核对
@@ -153,6 +153,18 @@ Release 安装后，插件目录只含运行所需文件，不含 `scripts/`、`
 1. 打开 DeepSeek Harness **设置 → 模型管理**（插件设置页）。
 2. 如果你使用 OpenAI / Claude / Gemini 等需要代理的服务，打开顶部的 **「模型请求跟随系统代理」** 开关，然后点击 **「检查更新」**。
 3. 在各厂商卡片下**勾选你想在聊天框里看到的模型**，点击右下角 **「保存模型选择」**；如果 **「待确认模型信息」** 标签带有数字角标，点进去核对并确认推荐的上下文长度或推理档位即可。
+
+### 临时接入与临时修正（官方目录更新前可用）
+
+当上游已经发布新模型（例如 `deepseek-v4.1-flash-fast`），但 DSH 内置目录还没有收录、或来源路由混用多种协议导致宿主无法推断协议时：
+
+1. 先点「检查更新」，让上游目录出现在面板中。
+2. 对显示「暂不可选」的候选模型点击 **「临时接入…」**，确认调用协议与调用地址后点「确认探活并接入」。插件会先发送一个最小请求探活，通过后才创建独立的自定义供应商（例如 `opencode-go-adopted-…`），复用来源供应商的 `apiKeyEnv` 引用，不复制密钥。
+3. 官方内置目录开始支持该模型后，插件会在下次启动或检查时自动把临时入口标记为兼容别名并从下拉框隐藏；可在面板顶部通知处点击 **「清理临时接入」** 删除它（仍被默认模型等配置引用时会拒绝清理）。
+
+当内置目录已有该模型、但上游显示名更新（例如 1017 → 1214）时，模型卡片会提示「上游显示名已更新」，点击「临时修正为 …」只写入该模型的 `modelOverrides` 叶子字段，不替换整份内置目录；官方目录接管后自动移除，手工改过的字段不会被覆盖或删除。面板顶部可查看并「撤销临时修正」。
+
+> 安全边界：自动同步仍然不会静默新增 provider；临时接入和临时修正都必须由用户显式点击触发，写入前保存脱敏快照并记录来源账本，写入后核对失败会自动恢复。
 
 ### 模型请求跟随系统代理
 
@@ -205,5 +217,6 @@ export ELECTRON_RUN_AS_NODE=1
 
 - **Pain-free Model Discovery**: Polls `/models` across OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot Kimi, xAI Grok, Qwen, Zhipu, MiniMax, OpenCode, and Ollama without ever adding unauthorized `providers.*` keys.
 - **Clean Chat Model Selector**: Check or uncheck models per provider to keep your chat model dropdown clean and focused.
+- **Temporary Adoption & Overrides**: An explicit user action can create an isolated custom provider for a newly published model after a live probe, or override one field of an installed model; both are retired automatically once the installed catalog ships the official value.
 - **Multi-Source Metadata Verification**: Cross-checks `contextWindow`, `maxTokens`, multimodal input capabilities, and `reasoningEfforts` between official provider APIs and `models.dev`, highlighting discrepancies in a dedicated **Pending Review** tab.
 - **Smart System Proxy & Local Protocol Gateway**: Applies the active proxy and bypass rules to supported model requests. Protocol translation is available through an optional loopback gateway.

@@ -1,6 +1,6 @@
 # dsh-model-sync — 详情
 
-**模型目录同步、参数校准、下拉框显示管理。** 4.0.0 起仅支持 **DSH 0.3.0 系列（0.3.x）**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 至 0.4.0 之前）；**不兼容旧内核（DSH < 0.3.0）**，旧内核用户请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)。
+**模型目录同步、参数校准、下拉框显示管理。** 4.0.0 起仅支持 **DSH 0.3.0 系列（0.3.x）**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 至 0.4.0 之前）；**不兼容旧内核（DSH < 0.3.0）**，旧内核用户请使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)。
 
 ## 它是怎么工作的
 

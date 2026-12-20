@@ -432,6 +432,59 @@ test('the panel explains an inactive catalog filter inline instead of asking for
   assert.doesNotMatch(active.text(), /对话下拉框过滤/, 'an active projection renders no permanent status line')
 })
 
+test('blocked candidates offer temporary adoption, name drift offers an override and adoptions can be retired', async () => {
+  const payload = view()
+  payload.providers[0].adoptionCandidates = [{
+    id: 'm-four', api: 'openai-completions', baseURL: 'https://gw.example/v1', name: 'New Model',
+    contextWindow: 1000000, maxTokens: 384000, compatFrom: 'm-one',
+  }]
+  payload.providers[0].check.added.push({ id: 'm-four', name: 'New Model', blocked: '待确认模型调用协议' })
+  payload.providers[0].nameDrift = [{ id: 'm-one', currentName: 'Old Model', upstreamName: 'New Model' }]
+  payload.adoptions = {
+    providers: [{ provider: 'alpha-adopted-m-four', sourceProvider: 'alpha', modelId: 'm-four', status: 'active' }],
+    overrides: [{ provider: 'alpha', modelId: 'm-one', field: 'name', value: 'New Model' }],
+  }
+  const json = (body) => ({
+    ok: true, status: 200, headers: { get: () => 'application/json' },
+    async json() { return body },
+  })
+  const panel = await mount({
+    view: payload,
+    props: { expandedProvider: 'alpha' },
+    fetch: async (url, init) => {
+      if (url.endsWith('/adopt') || url.endsWith('/override') || url.endsWith('/override-revert') || url.endsWith('/retire-adoption')) {
+        return json({ ok: true, view: payload })
+      }
+      return json({ ok: true, view: payload })
+    },
+  })
+  assert.match(panel.text(), /上游显示名已更新/)
+  panel.click('临时修正为 New Model')
+  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
+  assert.ok(panel.calls.some(({ url, body }) => url.endsWith('/override') && JSON.parse(body).field === 'name'))
+  panel.click('撤销临时修正')
+  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
+  assert.ok(panel.calls.some(({ url }) => url.endsWith('/override-revert')))
+  panel.click('清理临时接入')
+  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
+  assert.ok(panel.calls.some(({ url }) => url.endsWith('/retire-adoption')))
+  panel.click('临时接入…')
+  assert.match(panel.text(), /临时接入模型/)
+  assert.match(panel.text(), /兼容项继承自 m-one/)
+  const confirm = panel.buttons('确认探活并接入')[0]
+  await confirm.props.onClick()
+  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
+  const adoptCall = panel.calls.find(({ url }) => url.endsWith('/adopt'))
+  assert.ok(adoptCall)
+  const body = JSON.parse(adoptCall.body)
+  assert.equal(body.provider, 'alpha')
+  assert.equal(body.id, 'm-four')
+  assert.equal(body.api, 'openai-completions')
+  assert.equal(body.baseURL, 'https://gw.example/v1')
+  assert.equal(body.contextWindow, 1000000)
+  assert.equal(body.maxTokens, 384000)
+})
+
 test('saving visibility no longer touches the removed global selector ABI', async () => {
   const json = (body) => ({
     ok: true,

@@ -159,3 +159,28 @@ test('foreign legacy keys are only read from LLM adapter namespaces', async () =
   assert.deepEqual([...llmProviderNamespaces(ctx)], ['adapter'])
   assert.deepEqual(foreignProviderKeys(ctx), ['legacy-chat'], 'another plugin\'s providers table is not ours')
 })
+
+test('an empty schema-default models array is inherited, not an explicit list', async () => {
+  const descriptors = [{
+    ns: 'llm-pi-ai', revision: 1,
+    value: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY', models: [], modelOverrides: {} } } },
+    user: { providers: { 'opencode-go': { apiKeyEnv: 'OPENCODE_GO_API_KEY' } } },
+  }]
+  const ctx = {
+    get(name) {
+      if (name === 'settings') return { describe: () => structuredClone(descriptors) }
+      if (name === 'llm') return {
+        listConfigurableProviders: () => [{ provider: 'opencode-go', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'opencode-go'], displayName: 'OpenCode Go' }],
+        listModels: async () => [{ id: 'deepseek-v4.1-flash', name: 'DeepSeek V4.1 Flash 1017' }],
+      }
+      if (name === 'credentials') return { resolve: async () => 'fixture' }
+      return undefined
+    },
+  }
+  const { targets } = await configuredTargets(ctx)
+  const target = targets.find((row) => row.provider === 'opencode-go')
+  assert.equal(target.explicitModels, false)
+  assert.equal(target.modelEntries, undefined)
+  assert.equal(target.hasModelOverrides, false)
+  assert.deepEqual(target.modelOverrides, {})
+})

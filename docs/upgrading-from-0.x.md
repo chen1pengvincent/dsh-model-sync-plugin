@@ -1,13 +1,13 @@
-# 从旧版升级到 4.0（DSH 0.3.x）
+# 从旧版升级到 4.x（DSH 0.3.x，含 4.1.0）
 
-4.0.0 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 起、0.4.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。
+4.0.0 起（含 4.1.0）只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 起、0.4.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。
 
 ## 一句话
 
 **供应商配置不需要你动，面板仍在「设置 → 模型管理」；隐藏模型改为宿主侧目录投影，不再复制或改写官方模型选择器。**
 
-- 你已有的 provider 配置（地址、密钥、headers、显式 `models` 清单）不会被 4.0.0 擅自改写；插件只维护已配置供应商的模型清单与隐藏偏好，绝不新增 `providers.*` 键。
-- 账本在 `<profile>/model-sync/state.json`，4.0.0 使用 `version: 2`；`version: 1` 会在首次启动时自动迁移并保留全部选择。无法识别或损坏的账本会被改名归档为同目录下的 `state.json.rejected-<时间>.json`，不会静默覆盖。
+- 你已有的 provider 配置（地址、密钥、headers、显式 `models` 清单）不会被 4.x 自动改写；自动同步只维护已配置供应商的模型清单与隐藏偏好，绝不静默新增 `providers.*` 键；4.1.0 的临时接入/临时修正必须由用户显式点击触发并会记录来源账本。
+- 账本在 `<profile>/model-sync/state.json`，4.x 使用 `version: 2`（含 4.1.0 的 `adoptions` 字段）；`version: 1` 会在首次启动时自动迁移并保留全部选择。无法识别或损坏的账本会被改名归档为同目录下的 `state.json.rejected-<时间>.json`，不会静默覆盖。
 - 写前脱敏快照在 `<profile>/model-sync/snapshots/`（保留最近 20 份）；当前面板不提供一键恢复按钮，需要时请对照快照 JSON 在 DSH「设置 → 模型」中手工恢复。
 
 ## 升级步骤
@@ -17,7 +17,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.0.1/dsh-model-sync-4.0.1.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH。
@@ -52,7 +52,7 @@ node scripts/dev/pack.mjs
 
 - **面板快照**：写前脱敏快照位于 `<profile>/model-sync/snapshots/`，可用于手工比对/恢复；插件不提供自动回滚按钮。
 - **整 profile 备份**：源码检出可用 `scripts/dev/snapshot-profile.mjs` 记录基线、`scripts/dev/rollback-local.mjs` 查看恢复路径。
-- **旧内核**：DSH < 0.3.0 请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)；DSH 0.3.x 上不要安装 3.2.0（`engines.dsh` 会拒绝加载）。
+- **旧内核**：DSH < 0.3.0 请使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)；DSH 0.3.x 上不要安装旧内核 3.x（`engines.dsh` 会拒绝加载）。
 
 ## 常见问题
 
@@ -68,5 +68,5 @@ A：它的地址写在每个模型上、路由本身没有 `baseURL`。插件自
 **Q：我想让插件完全不碰代理配置？**
 A：面板代理行的开关关掉即可；关闭时会把之前写过的键撤回原值。
 
-**Q：旧内核（DSH 0.2.x）能用 4.0.0 吗？**
-A：不能。4.0.0 不包含旧内核兼容代码，`engines.dsh` 会让旧内核直接拒绝加载；请使用 [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0)。
+**Q：旧内核（DSH 0.2.x）能用 4.x 吗？**
+A：不能。4.x 不包含旧内核兼容代码，`engines.dsh` 会让旧内核直接拒绝加载；请使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)。

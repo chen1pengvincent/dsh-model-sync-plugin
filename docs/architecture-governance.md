@@ -52,9 +52,14 @@ The production module graph (static imports and literal dynamic imports) has no 
 
 The two `PROTOCOLS` lists have different jobs and ordering: one defines gateway support, the other defines discovery ladder priority. `positiveInteger` is a predicate in catalog preflight but a value normalizer in the controller. These implementations intentionally remain separate. Large modules and the duplicated Anthropic wire-version literal are not grounds for introducing a new shallow shared module without a clearer owner.
 
+### ADR-003: temporary adoptions are explicit, provenance-owned, and self-retiring
+
+Temporary adoption lives in `lib/adoption.js` (pure rules), `lib/adoption-probe.js` (pre-write live probe), and controller methods that write through the existing settings adapter with a snapshot. Automatic sync still never creates a provider; only an explicit user action may create a dedicated custom provider for a model the installed catalog cannot resolve on a mixed-protocol route, or write leaf `modelOverrides` fields for an installed model. The ledger records the source value each plugin-owned field replaced; when the installed catalog ships the official value, reconciliation removes only plugin-owned fields, hides a superseded provider as a compatibility alias, and never overwrites user-authored fields.
+
 ## Progress
 
 - **Batch 1 — schedule SSOT:** moved the canonical default into `state.js`, migrated the controller and removed the parallel declaration. Full suite: 605 tests, 589 passed, 16 conditionally skipped, none failed (the baseline count; no tests changed in this batch).
+- **Batch 3 — temporary adoption & provenance:** added explicit custom-provider adoption with live probe, leaf `modelOverrides` fixes, official-catalog supersession/retirement, and UI/API actions. Full suite: 631 tests, 615 passed, 16 conditionally skipped, 0 failed; real rc.4 shadow-host adoption E2E 23/23.
 - **Batch 2 — enforceable boundaries and schedule isolation:** added mutation-isolation coverage for `emptyState()`/`DEFAULT_SCHEDULE`, dependency-graph checks for resolved and acyclic static and literal dynamic imports, and fixed dependency contracts for the pure protocol translator and standalone browser bundle. Full suite: 608 tests, 592 passed, 16 conditionally skipped, none failed.
 
 ## Optimization pool

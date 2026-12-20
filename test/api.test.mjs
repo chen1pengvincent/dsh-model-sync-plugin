@@ -30,6 +30,10 @@ function stubController() {
     async restore(body) { calls.push(['restore', body]); return {} },
     async cleanup(body) { calls.push(['cleanup', body]); return { removed: body.providers } },
     async settings(body) { calls.push(['settings', body]); return view },
+    async adoptModel(body) { calls.push(['adopt', body]); return { adopted: { provider: 'p', modelId: body.id } } },
+    async overrideField(body) { calls.push(['override', body]); return { field: body.field } },
+    async revertOverride(body) { calls.push(['override-revert', body]); return { removed: [body.field] } },
+    async retireAdoption(body) { calls.push(['retire-adoption', body]); return { removed: true } },
   }
 }
 
@@ -81,6 +85,10 @@ test('each documented verb reaches its controller method with the body', async (
     ['restore', { provider: 'google' }],
     ['cleanup', { providers: ['x'] }],
     ['settings', { schedule: { enabled: true, hour: 9 } }],
+    ['adopt', { provider: 'opencode-go', id: 'deepseek-v4.1-flash-fast', api: 'openai-completions' }],
+    ['override', { provider: 'opencode-go', id: 'deepseek-v4.1-flash', field: 'name', value: 'DeepSeek V4.1 Flash 1214' }],
+    ['override-revert', { provider: 'opencode-go', id: 'deepseek-v4.1-flash', field: 'name' }],
+    ['retire-adoption', { provider: 'opencode-go-adopted-deepseek-v4-1-flash-fast' }],
   ]
   for (const [verb, body] of cases) {
     const reply = await request('POST', `/model-sync/api/${verb}`, body)

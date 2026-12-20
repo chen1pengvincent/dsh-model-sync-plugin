@@ -1,6 +1,6 @@
 # dsh-model-sync — details
 
-**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 4.0.0 this plugin requires **DSH 0.3.0 series (0.3.x)** (`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0). It is **not compatible with older kernels (DSH < 0.3.0)**; those users must stay on [v3.2.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.2.0).
+**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 4.0.0 this plugin requires **DSH 0.3.0 series (0.3.x)** (`engines.dsh: ^0.3.0-rc.1`, 0.3.0-rc.1 through <0.4.0). It is **not compatible with older kernels (DSH < 0.3.0)**; those users must stay on [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0).
 
 ## How it works
 
