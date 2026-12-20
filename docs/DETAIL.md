@@ -4,11 +4,12 @@
 
 ## How it works
 
-1. **Discovery** — asks each configured route's own upstream `GET /models` (OpenAI Chat/Responses, Anthropic Messages, Gemini, DeepSeek's directory). Parses `modalities.input`, `capabilities.reasoning.effort` and per-entry `api.<protocol>.base_url` evidence, filters non-chat rows by `type`/capabilities, and never treats the absence of a declared type as "not a chat model" (Anthropic reports `type: "model"`).
-2. **Plan** — extra upstream ids appear as candidates; only a save appends the selected ids to the `models` array of a route you already configured. No provider key is ever created.
-3. **Write** — a snapshot is taken before every write; a preflight mirroring pi-ai's `resolveEntry` uses `llm.resolveModelInfo`/`llm.listModels`, filters entries the host cannot resolve (reported in the existing message area), and maps known host validation failures to readable 409/400 instead of a generic 500.
-4. **Calibrate** — official directory vs models.dev differences show in “Pending metadata”. Only the provider's own listing counts as official; values from the installed catalog are `host` and go stale when that catalog stops listing the id.
-5. **Visibility** — hidden `[provider, model]` pairs are projected out of `ctx.modelController.catalog()` on the host, so the chat menu and `/model` popup update on save. If the projection is unavailable the panel says why inline and chat is unaffected; hiding every DeepSeek-account model is refused so the account card is not lost.
+1. **Model selection** controls visibility for installed models. At least one model must remain visible on a DeepSeek account. Proxy controls and connection diagnostics live on this tab.
+2. **Model management** edits individual fields, compares upstream, DSH and exact models.dev evidence and shows manual locks separately. Choose at least one input type from text and image.
+3. **Temporary adoption** requires confirmation and uses a dedicated route with a same-origin URL and a reference to existing credentials. New models start hidden. Saving never calls a model. An optional test can spend quota.
+4. **History** tracks checks, adoptions, edits, reversions and visibility. Filter by provider to see the outcome of each bulk update. Locked fields can be kept, updated once or switched back to automatic updates.
+5. **Upstream updates** are available in Model management. Check upstream refreshes evidence only. Apply all checks every provider again and updates eligible fields on installed models. It preserves manual and external changes. Scheduled updates are opt-in and run daily at a local hour, with a single catch-up on launch after a missed run.
+6. **Identity** uses provider and exact model ID. A display-name change preserves the chat route and session references. Stale previews require a fresh review.
 
 ## Development
 
@@ -20,6 +21,6 @@ The release tarball ships only runtime files (`lib/`, `locale/`, icon, docs, man
 
 ## Boundaries
 
-- Outside the explicitly enabled loopback gateway: no provider creation and no URL/auth-header/body rewriting; WebSocket, Bedrock and separate processes are not taken over.
+- Only an explicitly confirmed adoption creates a dedicated provider. WebSocket, Bedrock and separate processes remain outside the proxy boundary.
 - A caller-provided dispatcher is a delegated external transport (`delegated`).
 - The loopback gateway is only for routes where protocol translation was explicitly enabled.

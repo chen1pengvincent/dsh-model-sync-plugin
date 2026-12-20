@@ -375,7 +375,7 @@ test('a card that failed to check still lets existing models be hidden', async (
   const kept = boxes.find((props) => props['aria-label']?.includes('kept-1'))
   const added = boxes.find((props) => props['aria-label']?.includes('new-2'))
   assert.equal(kept?.disabled, false, 'a visible model must stay switchable even when the check failed')
-  assert.equal(added?.disabled, true, 'adding still needs a successful check: there is nothing to add without one')
+  assert.equal(added, undefined, 'uninstalled candidates are exclusive to management')
 })
 
 test('a route nothing knows how to reach is described in words, not painted red', async () => {
@@ -448,21 +448,20 @@ test('v3.1.2 review rows keep identity, current status and evidence status in th
   const text = textOf(tree)
   for (const expected of [
     'Claude Haiku 4.5', 'anthropic/claude-haiku-4.5', 'OpenRouter', '缺字段', '部分核实',
-    '官方 API', 'models.dev 精准匹配', '人工填写', '本机已确认', 'DSH 内置目录', 'models.dev 泛化',
-    '所需字段仍未确认；未知值保持空白，不猜测。',
+    '当前配置', '参考来源', '人工设置', '上游完整', 'DSH 补齐', 'models.dev 精准匹配', '资料不全', '已锁定',
   ]) assert.ok(text.includes(expected), `the review panel must render "${expected}"`)
 
   let row
   walk(tree, (node) => { if (node.props?.className === 'review-model') row = node })
   assert.ok(row, 'the compact review row exists')
   assert.equal(row.children.length, 3, 'name/status, id and provider/evidence are exactly three rows')
-  assert.match(row.props['aria-label'], /当前状态：缺字段，信息状态：部分核实/)
+  assert.match(row.props['aria-label'], /OpenRouter.*Claude Haiku.*缺字段.*DSH 补齐/)
   const source = await readFile(SOURCE, 'utf8')
-  assert.ok(source.includes('height:61px; display:grid; grid-template-rows:16px 12px 19px'), 'the compact row keeps its 61 px budget')
+  assert.ok(source.includes('height:50px; display:grid; grid-template-rows:16px 12px 16px'), 'the compact row keeps its 50 px budget')
   assert.ok(source.includes("['none','正常（无当前问题）']"), 'normal models can be filtered explicitly')
 })
 
-test('the manage pane keeps the list flexible when optional adoption children render', async () => {
+test('the picker and inline management panes constrain intrinsic width', async () => {
   const source = await readFile(SOURCE, 'utf8')
   const css = source.match(/const CSS = `([\s\S]*?)`/)[1].replace(/\/\*[\s\S]*?\*\//g, '')
   const rules = (selector) => [...css.matchAll(/([^{}]+)\{([^{}]*?)\}/g)]
@@ -474,8 +473,10 @@ test('the manage pane keeps the list flexible when optional adoption children re
   assert.match(pane, /flex-direction\s*:\s*column\b/)
   assert.match(rules('.dsh-ms .pane > .list').join(';'), /flex\s*:\s*1\s+1\s+0\b/)
   assert.match(rules('.dsh-ms .list').join(';'), /overflow\s*:\s*auto\b/)
-  assert.match(rules('.dsh-ms .adopt-row > span').join(';'), /overflow-wrap\s*:\s*anywhere\b/)
-  assert.match(rules('.dsh-ms .adopt-dialog').join(';'), /overflow\s*:\s*auto\b/)
+  assert.match(rules('.dsh-ms .review-detail-body').join(';'), /overflow-wrap\s*:\s*anywhere\b/)
+  assert.match(rules('.dsh-ms').join(';'), /grid-template-columns:minmax\(0,1fr\)/)
+  assert.match(rules('.dsh-ms .review-detail-body').join(';'), /scrollbar-gutter:stable/)
+  assert.doesNotMatch(source, /adopt-dialog|showModal\(/)
 })
 
 test('v3.1.2 keeps the original blue-and-white management dimensions', async () => {

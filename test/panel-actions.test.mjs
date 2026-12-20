@@ -230,8 +230,15 @@ test('unchecking a configured model stages hiding, and checking it again clears 
   assert.equal(panel.calls.length, 0)
 })
 
-test('discarding an upstream draft leaves configured models alone', async () => {
-  const panel = await mount({ view: view(), props: { expandedProvider: 'alpha' } })
+function withHidden(payload = view()) {
+  payload.providers[0].eagerIds.push('m-three')
+  payload.providers[0].check.added = []
+  payload.hidden = [['alpha','m-three']]
+  return payload
+}
+
+test('discarding a draft to show a hidden model leaves configured models alone', async () => {
+  const panel = await mount({ view: withHidden(), props: { expandedProvider: 'alpha' } })
   panel.toggle('m-three')
   assert.match(panel.text(), /待显示/)
   panel.click('放弃更改')
@@ -240,16 +247,16 @@ test('discarding an upstream draft leaves configured models alone', async () => 
   assert.equal(panel.calls.length, 0)
 })
 
-test('a failed check keeps stale candidates visible and disables selecting them', async () => {
+test('a failed check never leaks stale candidates to model selection', async () => {
   const payload = view()
   payload.providers[0].check = { ...payload.providers[0].check, status: 'error', error: 'boom', lastSuccessAt: Date.now() }
   const panel = await mount({ view: payload, props: { expandedProvider: 'alpha' } })
   assert.equal(panel.checkbox('m-one').props.disabled, false)
-  assert.equal(panel.checkbox('m-three').props.disabled, true)
+  assert.doesNotMatch(panel.text(), /m-three/)
 })
 
 test('supplier-wide selection crosses the search filter and skips blocked models and other providers', async () => {
-  const payload = view()
+  const payload = withHidden()
   payload.providers[0].check.added.push({ id: 'm-blocked', blocked: '缺少调用协议' })
   const panel = await mount({ view: payload, props: { expandedProvider: 'alpha' } })
   const search = findAll(panel.tree, (node) => node.props.type === 'search')[0]
@@ -261,8 +268,7 @@ test('supplier-wide selection crosses the search filter and skips blocked models
   assert.equal(panel.checkbox('m-three').props.checked, true)
   search.props.onChange({ target: { value: '' } })
   panel.rerender()
-  assert.equal(panel.checkbox('m-blocked').props.checked, false)
-  assert.equal(panel.checkbox('m-blocked').props.disabled, true)
+  assert.doesNotMatch(panel.text(), /m-blocked/)
   assert.equal(panel.buttons('全选')[0].props.disabled, true)
   search.props.onChange({ target: { value: 'm-three' } })
   panel.rerender()
@@ -311,7 +317,8 @@ test('possible legacy routes have no delete action', async () => {
 })
 
 test('a save that fails halfway keeps only what is still pending', async () => {
-  const payload = view()
+  const payload = withHidden()
+  payload.hidden.push(['beta', 'b-two'])
   payload.providers.splice(1, 0, {
     provider: 'beta',
     displayName: 'beta',
@@ -319,7 +326,7 @@ test('a save that fails halfway keeps only what is still pending', async () => {
     api: 'openai-completions',
     explicitModels: true,
     eagerCount: 1,
-    eagerIds: ['b-one'],
+    eagerIds: ['b-one','b-two'],
     ignored: [],
     check: { at: Date.now(), status: 'ok', protocol: 'openai-completions', upstreamCount: 2, added: [{ id: 'b-two' }], gone: [] },
   })
@@ -335,14 +342,18 @@ test('a save that fails halfway keeps only what is still pending', async () => {
     // The host accepts beta and refuses alpha, which is the case that used to
     // strand the whole draft and make the retry fail with "already configured".
     fetch: async (url, init) => {
-      if (String(url).endsWith('/apply')) {
-        const body = JSON.parse(init.body)
-        assert.equal(body.showInPicker, true)
-        assert.deepEqual(body.removeIds, [])
-        if (body.provider === 'alpha') assert.deepEqual(body.pickerChanges, [{ id: 'm-one', visible: false }])
-        if (body.provider === 'alpha') throw new Error('boom')
-        return json({ ok: true, written: ['b-two'], removed: [] })
+      if (String(url).endsWith('/visibility')) {
+        const { changes } = JSON.parse(init.body)
+        if (changes[0].provider === 'alpha') {
+          assert.deepEqual(changes, [{ provider: 'alpha', id: 'm-one', visible: false }, { provider:'alpha', id:'m-three', visible:true }])
+          throw new Error('boom')
+        }
+        assert.deepEqual(changes, [{ provider:'beta', id:'b-two', visible:true }])
+        payload.hidden.pop()
+        return json({ ok: true, hidden: payload.hidden })
       }
+      if (String(url).endsWith('/display-models')) return json({ ok: true, groups: payload.providers.map(r =>
+        ({provider:r.provider, models:r.eagerIds.map(id=>({id}))})), hidden:payload.hidden })
       return json({ ok: true, view: payload })
     },
   })
@@ -368,8 +379,8 @@ test('a save that fails halfway keeps only what is still pending', async () => {
   const beforeRetry = panel.calls.length
   panel.click('保存模型选择')
   await new Promise((resolve) => setTimeout(resolve, 0))
-  const retried = panel.calls.slice(beforeRetry).filter(({ url }) => url.endsWith('/apply'))
-  assert.deepEqual(retried.map(({ body }) => JSON.parse(body).provider), ['alpha'])
+  const retried = panel.calls.slice(beforeRetry).filter(({ url }) => url.endsWith('/visibility'))
+  assert.deepEqual(retried.map(({ body }) => JSON.parse(body).changes[0].provider), ['alpha'])
 })
 
 test('the normal filter shows normal models in place and returning to the original number clears the draft', async () => {
@@ -378,18 +389,22 @@ test('the normal filter shows normal models in place and returning to the origin
     fields: { contextWindow: { value: 20000 }, maxTokens: { value: 12000 }, input: { value: ['text'] }, reasoningEfforts: {} },
   }
   const panel = await mount({ view: view({ review: { pendingCount: 0, models: [model], history: [] } }) })
-  panel.click('待确认模型信息')
+  panel.click('模型管理')
+  panel.click('待处理')
   assert.doesNotMatch(panel.text(), /Normal Model/)
   const select = findAll(panel.tree, (node) => node.props['aria-label'] === '筛选当前状态')[0]
   select.props.onChange({ target: { value: 'none' } })
   panel.rerender()
   assert.match(panel.text(), /Normal Model/)
-  assert.equal(panel.buttons('待处理')[0].props['aria-pressed'], true)
+  assert.equal(panel.buttons('全部')[0].props['aria-pressed'], true)
 
   for (const value of ['15000', '12000']) {
+    findAll(panel.tree, (n) => n.props['aria-label'] === '修改最大输出')[0].props.onClick()
+    panel.rerender()
     const output = findAll(panel.tree, (node) => node.type === 'input' && node.props['aria-label'] === '最大输出')[0]
     output.props.onChange({ target: { value } })
     panel.rerender()
+    panel.click('加入草稿')
     assert.equal(panel.buttons('预览并保存')[0].props.disabled, value === '12000')
   }
 })
@@ -432,120 +447,118 @@ test('the panel explains an inactive catalog filter inline instead of asking for
   assert.doesNotMatch(active.text(), /对话下拉框过滤/, 'an active projection renders no permanent status line')
 })
 
-test('blocked candidates offer temporary adoption, name drift offers an override and adoptions can be retired', async () => {
+const jsonResponse = (body) => ({ ok:true, status:200, headers:{get:()=>'application/json'}, json:async()=>body })
+function managementFixture() {
   const payload = view()
-  payload.providers[0].adoptionCandidates = [{
-    id: 'm-four', api: 'openai-completions', baseURL: 'https://gw.example/v1', name: 'New Model',
-    contextWindow: 1000000, maxTokens: 384000, compatFrom: 'm-one',
-  }]
-  payload.providers[0].check.added.push({ id: 'm-four', name: 'New Model', blocked: '待确认模型调用协议' })
-  payload.providers[0].nameDrift = [{ id: 'm-one', currentName: 'Old Model', upstreamName: 'New Model' }]
-  payload.adoptions = {
-    providers: [{ provider: 'alpha-adopted-m-four', sourceProvider: 'alpha', modelId: 'm-four', status: 'active' }],
-    overrides: [{ provider: 'alpha', modelId: 'm-one', field: 'name', value: 'New Model' }],
-  }
-  const json = (body) => ({
-    ok: true, status: 200, headers: { get: () => 'application/json' },
-    async json() { return body },
-  })
-  const panel = await mount({
-    view: payload,
-    props: { expandedProvider: 'alpha' },
-    fetch: async (url, init) => {
-      if (url.endsWith('/adopt') || url.endsWith('/override') || url.endsWith('/override-revert') || url.endsWith('/retire-adoption')) {
-        return json({ ok: true, view: payload })
-      }
-      return json({ ok: true, view: payload })
-    },
-  })
-  assert.match(panel.text(), /上游显示名已更新/)
-  panel.click('临时修正为 New Model')
-  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
-  assert.ok(panel.calls.some(({ url, body }) => url.endsWith('/override') && JSON.parse(body).field === 'name'))
-  panel.click('撤销临时修正')
-  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
-  assert.ok(panel.calls.some(({ url }) => url.endsWith('/override-revert')))
-  panel.click('清理临时接入')
-  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
-  assert.ok(panel.calls.some(({ url }) => url.endsWith('/retire-adoption')))
-  panel.click('临时接入…')
-  assert.match(panel.text(), /临时接入模型/)
-  assert.match(panel.text(), /兼容项继承自 m-one/)
-  const confirm = panel.buttons('确认探活并接入')[0]
-  await confirm.props.onClick()
-  await new Promise((resolve) => setTimeout(resolve, 10)); panel.rerender()
-  const adoptCall = panel.calls.find(({ url }) => url.endsWith('/adopt'))
-  assert.ok(adoptCall)
-  const body = JSON.parse(adoptCall.body)
-  assert.equal(body.provider, 'alpha')
-  assert.equal(body.id, 'm-four')
-  assert.equal(body.api, 'openai-completions')
-  assert.equal(body.baseURL, 'https://gw.example/v1')
-  assert.equal(body.contextWindow, 1000000)
-  assert.equal(body.maxTokens, 384000)
-  assert.equal(findAll(panel.tree, (node) => node.type === 'dialog').length, 0, 'successful adoption closes the form')
+  const provider = payload.providers[0]
+  const id = 'm-one-fast'
+  const candidate = { id, name: 'Flash Fast', contextWindow: 1000000, maxTokens: 384000, input: ['text'], api: provider.api, baseURL:provider.baseURL }
+  provider.allowAdopt = true
+  provider.allowProbe = true
+  provider.adoptionCandidates = [candidate]
+  provider.nameDrift = [{ id:'m-one', currentName:'1017', upstreamName:'1214' }]
+  provider.check.added = [{ ...candidate, blocked: '待确认调用协议' }]
+  const model = { provider:'alpha', id, name:candidate.name, installed:false, canAdopt:true, grade:'A', writeMode:'none', pending:true,
+    fields: Object.fromEntries(['name','contextWindow','maxTokens','input'].map(k=>[k,{ candidate:candidate[k], candidateSource:'official', sources:{official:candidate[k]} }])) }
+  payload.review = { models: [model], history: [], pendingCount:1 }
+  return payload
+}
+const clickAria = (panel, label) => {
+  const button = findAll(panel.tree, (n) => n.type==='button' && n.props['aria-label'] === label)[0]
+  assert.ok(button && !button.props.disabled, label)
+  button.props.onClick()
+  panel.rerender()
+}
+async function confirmPanel(panel, label = '确认保存') {
+  const button = panel.buttons(label)[0]
+  assert.ok(button && !button.props.disabled, label)
+  await button.props.onClick()
+  panel.rerender()
+}
+
+test('management alone can adopt a blocked model, without a modal or implicit probe', async () => {
+  const payload = managementFixture()
+  const panel = await mount({view:payload, props:{expandedProvider:'alpha'}, fetch:async()=>jsonResponse({ok:true,view:payload})})
+  assert.doesNotMatch(panel.text(), /Flash Fast|上游显示名已更新|临时接入|临时修正/)
+  panel.click('模型管理 1')
+  assert.match(panel.text(), /Flash Fast/)
+  for (const label of ['连接设置','检查更新','自查','网络出口详情']) assert.equal(panel.buttons(label).length,0)
+  clickAria(panel,'修改输入能力')
+  assert.equal(panel.checkbox('文本').props.disabled,true)
+  panel.toggle('图像')
+  panel.toggle('文本')
+  assert.equal(panel.checkbox('图像').props.disabled,true)
+  panel.click('加入草稿')
+  panel.click('预览临时接入')
+  assert.match(panel.text(), /确认临时接入/)
+  assert.equal(findAll(panel.tree, n=>n.type==='dialog').length,0)
+  assert.equal(panel.calls.length,0)
+  await confirmPanel(panel)
+  assert.deepEqual(panel.calls.filter(c=>c.body).map(c=>c.url),['/model-sync/api/adopt'])
+  const body = JSON.parse(panel.calls[0].body)
+  assert.deepEqual(body.input,['image'])
+  assert.equal(body.id,'m-one-fast')
+  assert.equal(body.maxTokens,384000)
 })
 
-test('temporary notices coexist with the native dialog; failed adoption stays visible in the form', async () => {
-  const payload = view()
-  payload.providers[0].adoptionCandidates = [{
-    id: 'm-four', api: 'openai-completions', baseURL: 'https://gw.example/v1', name: 'New Model',
-    contextWindow: 1000000, maxTokens: 384000, compatFrom: 'm-one',
-  }]
-  payload.providers[0].check.added.push({ id: 'm-four', name: 'New Model', blocked: '待确认模型调用协议' })
-  payload.providers[0].nameDrift = [{ id: 'm-one', currentName: 'Old Model', upstreamName: 'New Model' }]
-  payload.adoptions = {
-    providers: [{ provider: 'alpha-adopted-m-four', sourceProvider: 'alpha', modelId: 'm-four', status: 'active' }],
-    overrides: [{ provider: 'alpha', modelId: 'm-one', field: 'name', value: 'New Model' }],
-  }
-  let reply, replyCheck
-  const panel = await mount({ view: payload, props: { expandedProvider: 'alpha' }, fetch(url) {
-    if (url.endsWith('/adopt')) return new Promise((resolve) => { reply = resolve })
-    if (url.endsWith('/check')) return new Promise((resolve) => { replyCheck = resolve })
-    assert.ok(url.endsWith('/display-models'))
-    return { ok: true, status: 200, async json() { return { ok: true, groups: [] } } }
-  } })
-  const paneChildren = () => findAll(panel.tree, (node) => node.props?.className === 'pane')[0]
-    .children.flat(Infinity).filter((node) => node && typeof node === 'object' && node.props)
-    .map((node) => node.props.className)
-  const [list] = findAll(panel.tree, (node) => node.props.className === 'list')
-  assert.equal(findAll(list, (node) => node.props.className === 'adopt-notice').length, 1, 'notices scroll with the model list')
-  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'foot'])
-  const check = panel.buttons('检查更新')[0].props.onClick()
-  panel.rerender()
-  assert.equal(panel.buttons('临时接入…')[0].props.disabled, true, 'adoption waits for the ongoing check')
-  replyCheck({ ok: true, status: 200, async json() { return { ok: true, view: payload } } })
-  await check
-  panel.rerender()
-  panel.click('临时接入…')
-  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'adopt-dialog', 'foot'])
-  const dialog = () => findAll(panel.tree, (node) => node.type === 'dialog')[0]
-  assert.ok(dialog(), 'a native dialog lets the browser handle focus and top-layer layout')
-  const send = panel.buttons('确认探活并接入')[0].props.onClick()
-  panel.rerender()
-  assert.equal(panel.buttons('确认探活并接入')[0].props.disabled, true)
-  const [status] = findAll(dialog(), (node) => node.props.role === 'status')
-  assert.equal(status.props.tabIndex, -1, 'the busy status can hold focus while controls are disabled')
-  assert.match(textOf(status), /正在探活并接入模型/)
-  let prevented = 0
-  dialog().props.onCancel({ preventDefault: () => { prevented++ } })
-  panel.rerender()
-  assert.ok(dialog(), 'a native cancel must not dismiss a pending request')
-  reply({ ok: false, status: 400, headers: { get: () => 'application/json' }, async json() {
-    return { ok: false, error: '测试：上游拒绝探活' }
-  } })
-  await send
-  panel.rerender()
-  const [alert] = findAll(dialog(), (node) => node.props.role === 'alert')
-  assert.equal(alert.props.tabIndex, -1, 'the failure can receive focus and scroll into view')
-  assert.match(textOf(alert), /上游拒绝探活/)
-  assert.equal(panel.buttons('确认探活并接入')[0].props.disabled, false, 'a failed request permits retry')
-  dialog().props.onCancel({ preventDefault: () => { prevented++ } })
-  panel.rerender()
-  assert.equal(prevented, 2)
-  assert.equal(dialog(), undefined)
-  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'foot'])
+test('failed adoption leaves preview and draft available and never opens a blank dialog', async () => {
+  const payload = managementFixture()
+  const panel = await mount({view:payload, fetch:async url=>{
+    if (url.endsWith('/adopt')) throw new Error('模拟写入失败')
+    return jsonResponse({ok:true,view:payload})
+  }})
+  panel.click('模型管理 1')
+  panel.click('预览临时接入')
+  await confirmPanel(panel)
+  assert.match(panel.text(),/模拟写入失败/)
+  assert.match(panel.text(),/m-one-fast/)
+  panel.click('返回配置')
+  assert.equal(panel.buttons('预览临时接入')[0].props.disabled,false)
+  assert.equal(findAll(panel.tree,n=>n.type==='dialog').length,0)
 })
+
+test('a field retains its local value until an explicit per-field decision and exact history excludes suffix IDs',async()=>{
+  for (const [label,mode] of [['保留我的值','keep'],['仅采用这次','once'],['采用并跟随上游','follow']]) {
+    const payload = managementFixture()
+    const item = payload.review.models[0]
+    Object.assign(item,{id:'m-one',name:'Flash',installed:true,writeMode:'override',fields:{
+      name:{value:'Flash',editable:true},maxTokens:{value:200000,locked:true,editable:true,source:'user',candidate:1500000,candidateSource:'official',sources:{official:1500000,host:512000}},
+    }})
+    payload.review.history = ['m-one','m-one-fast'].map((model,i)=>({provider:'alpha',model,title:'record-'+i,type:'field'}))
+    const panel = await mount({view:payload,fetch:async()=>jsonResponse({ok:true,view:payload})})
+    panel.click('模型管理 1')
+    assert.match(panel.text(),/200,000/)
+    assert.match(panel.text(),/1,500,000/)
+    panel.click(label)
+    panel.click('预览并保存')
+    assert.equal(panel.calls.length,0)
+    await confirmPanel(panel)
+    assert.deepEqual(JSON.parse(panel.calls[0].body).changes,{maxTokens:{mode,value:mode==='keep'?200000:1500000,candidateSource:'official'}})
+    assert.ok(panel.calls[0].url.endsWith('/override'))
+    panel.click('查看相关记录')
+    assert.match(panel.text(),/record-0/)
+    assert.doesNotMatch(panel.text(),/record-1/)
+    panel.click('查看模型信息')
+    assert.match(panel.text(),/200,000/)
+  }
+})
+
+test('retirement and reversion are independently previewed and target only the selected record',async()=>{
+  for(const temporary of [true,false]){
+    const payload=managementFixture()
+    const item=payload.review.models[0]
+    Object.assign(item,{installed:true,writeMode:temporary?'adopt':'override',id:'m-one',provider:temporary?'derived':'alpha'})
+    payload.adoptions=temporary?{providers:[{provider:'derived',sourceProvider:'alpha',modelId:'m-one',status:'active'}]}:{overrides:[{provider:'alpha',modelId:'m-one',field:'name',value:'Flash'}]}
+    const panel=await mount({view:payload,fetch:async()=>jsonResponse({ok:true,view:payload})})
+    panel.click('模型管理 1')
+    panel.click(temporary?'清理临时接入':'撤销临时修正')
+    assert.equal(panel.calls.length,0)
+    await confirmPanel(panel,'确认操作')
+    assert.equal(panel.calls[0].url,'/model-sync/api/'+(temporary?'retire-adoption':'override-revert'))
+    assert.equal(JSON.parse(panel.calls[0].body).provider,item.provider)
+  }
+})
+
 
 test('saving visibility no longer touches the removed global selector ABI', async () => {
   const json = (body) => ({
@@ -567,4 +580,179 @@ test('saving visibility no longer touches the removed global selector ABI', asyn
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.ok(panel.calls.some(({ url }) => url.endsWith('/visibility')))
   assert.equal(panel.context.__dshModelSyncHidden, undefined, 'the global ABI is gone')
+})
+
+test('a legacy display correction can switch to scheduled follow when upstream still agrees', async () => {
+  const payload = managementFixture()
+  const model = payload.review.models[0]
+  const value = 'Flash 1214'
+  Object.assign(model, { installed:true, id:'m-one', writeMode:'override', canAdopt:false,
+    fields:{ name:{ value, candidate:value, candidateSource:'official', editable:true } } })
+  payload.adoptions = { overrides:[{ provider:'alpha', modelId:'m-one', field:'name', mode:'temporary', value }] }
+  const panel = await mount({ view:payload, fetch:async()=>jsonResponse({ok:true,view:payload}) })
+  panel.click('模型管理 1')
+  assert.match(panel.text(),/沿用临时修正/)
+  panel.click('采用并跟随上游')
+  panel.click('预览并保存')
+  await confirmPanel(panel)
+  assert.deepEqual(JSON.parse(panel.calls[0].body).changes,{name:{value,mode:'follow',candidateSource:'official'}})
+})
+
+test('a provider suggestion alone cannot authorize a rejected route', async () => {
+  const payload = managementFixture()
+  payload.review.models[0].canAdopt = false
+  const panel = await mount({view:payload})
+  panel.click('模型管理 1')
+  assert.equal(panel.buttons('预览临时接入').length,0)
+  assert.equal(panel.buttons('预览接入')[0].props.disabled,true)
+  assert.equal(findAll(panel.tree,n=>n.props['aria-label']==='修改输入能力').length,0)
+  assert.equal(panel.calls.length,0)
+})
+
+test('ignoring a pending addition reports the decision without claiming installation',async()=>{
+  const payload = managementFixture()
+  payload.review.models[0].canIgnore = true
+  const panel = await mount({view:payload,fetch:async()=>jsonResponse({ok:true,view:payload})})
+  panel.click('模型管理 1')
+  panel.click('忽略本次')
+  await confirmPanel(panel)
+  assert.equal(JSON.parse(panel.calls[0].body).decision,'ignore')
+  assert.match(panel.text(),/已忽略本次提醒/)
+  assert.doesNotMatch(panel.text(),/已接入。在/)
+})
+
+test('only selection mounts network controls and their popovers, even after a round trip', async () => {
+  const panel = await mount({ view: managementFixture() })
+  const selectionOnly = (expected) => {
+    for (const name of ['连接设置', '自查', '检查更新', '网络出口详情', '立即同步']) {
+      assert.equal(panel.buttons(name).length, expected, name)
+    }
+    for (const id of ['dsh-ms-proxy-label', 'dsh-ms-details', 'dsh-ms-selfcheck']) {
+      assert.equal(findAll(panel.tree, (node) => node.props.id === id).length, expected, id)
+    }
+  }
+  selectionOnly(1)
+  panel.click('模型管理 1')
+  selectionOnly(0)
+  assert.equal(panel.buttons('一键应用所有上游更新').length, 1)
+  panel.click('同步历史')
+  selectionOnly(0)
+  assert.equal(panel.buttons('一键应用所有上游更新').length, 0)
+  assert.match(panel.text(), /应用上游更新/)
+  panel.click('模型选择')
+  selectionOnly(1)
+  assert.equal(panel.calls.length, 0)
+})
+
+test('upstream check and apply are distinct, span all providers and explain partial results', async () => {
+  const payload = managementFixture()
+  const panel = await mount({ view: payload, fetch: async url => {
+    const row = { provider: 'alpha', status: 'error', reason: '供应商目录不完整' }
+    if (url.endsWith('/check')) return jsonResponse({ ok: true, view: payload, results: [row], sync: { incomplete: [row] } })
+    if (url.endsWith('/apply-upstream')) return jsonResponse({ ok: true, view: payload, sync: {
+      updated: 5, locked: 3, skipped: 1, incomplete: [row], details: [
+        { ...row, updated: 0, locked: 0, skipped: 0 },
+        { provider: 'beta', status: 'ok', updated: 5, locked: 3, skipped: 1, skipReasons: [{reason:'容量限制冲突',count:1}] },
+      ],
+    } })
+    return jsonResponse({ ok: true, view: payload })
+  } })
+  panel.click('模型管理 1')
+  const filter = findAll(panel.tree, n => n.props['aria-label'] === '筛选供应商')[0]
+  filter.props.onChange({target:{value:'alpha'}})
+  panel.rerender()
+  await confirmPanel(panel, '检查上游')
+  assert.match(panel.text(), /未改动模型配置.*alpha.*供应商目录不完整/)
+  await confirmPanel(panel, '一键应用所有上游更新')
+  assert.match(panel.text(), /1 个供应商未完成.*更新 5 项.*保留人工设置 3 项.*跳过 1 项.*alpha.*供应商目录不完整.*beta.*容量限制冲突 1 项/)
+  assert.deepEqual(panel.calls.filter(c=>c.body).map(c=>[c.url, c.body]), [
+    ['/model-sync/api/check','{}'], ['/model-sync/api/apply-upstream','{}'],
+  ])
+  assert.equal(findAll(panel.tree, n => n.props['aria-label'] === '筛选供应商')[0].props.value,'alpha')
+  clickAria(panel,'关闭上游更新结果')
+  assert.doesNotMatch(panel.text(), /供应商目录不完整/)
+})
+
+test('unfinished edits and previews block refresh and bulk updates without dropping drafts', async () => {
+  const panel = await mount({ view: managementFixture() })
+  panel.click('模型管理 1')
+  const verify = (disabled) => {
+    for (const label of ['检查上游', '一键应用所有上游更新']) {
+      const button = panel.buttons(label)[0]
+      assert.equal(button.props.disabled, disabled)
+      if (disabled) button.props.onClick()
+    }
+    if (disabled) assert.match(panel.text(), /请先完成或放弃模型编辑/)
+  }
+  verify(false)
+  clickAria(panel,'修改输入能力')
+  verify(true)
+  panel.toggle('图像')
+  panel.click('加入草稿')
+  verify(true)
+  panel.click('模型选择')
+  assert.equal(panel.buttons('检查更新')[0].props.disabled,true)
+  assert.equal(panel.buttons('检查更新')[0].props.title,'请先在模型管理完成或放弃编辑。')
+  panel.click('模型管理 1')
+  panel.click('预览临时接入')
+  verify(true)
+  panel.click('返回配置')
+  panel.click('放弃修改')
+  verify(false)
+  panel.click('＋ 新增模型')
+  verify(true)
+  assert.equal(panel.calls.length, 0)
+})
+
+test('management schedule updates the existing shared setting without also applying or probing', async () => {
+  let payload = { ...managementFixture(), schedule:{enabled:false,hour:13} }
+  const panel = await mount({ view:payload, fetch:async (url, init)=>{
+    assert.match(url, /\/settings$/)
+    payload = { ...payload, ...JSON.parse(init.body) }
+    return jsonResponse({ok:true,view:payload})
+  } })
+  panel.click('模型管理 1')
+  const change = async (label,target) => {
+    await findAll(panel.tree, n => n.props['aria-label'] === label)[0].props.onChange({target})
+    panel.rerender()
+  }
+  assert.equal(panel.checkbox('自动检查并应用').props.checked,false)
+  await change('自动检查并应用',{checked:true})
+  assert.equal(panel.checkbox('自动检查并应用').props.checked,true)
+  await change('自动检查时间',{value:'0'})
+  panel.click('模型选择')
+  assert.equal(panel.checkbox('定时检查').props.checked, true)
+  panel.click('模型管理 1')
+  await change('自动检查并应用',{checked:false})
+  assert.deepEqual(panel.calls.map(c=>JSON.parse(c.body)), [
+    {schedule:{enabled:true,hour:13}}, {schedule:{enabled:true,hour:0}}, {schedule:{enabled:false,hour:0}},
+  ])
+})
+
+test('failed bulk refresh stays readable with no matches, without claiming success', async () => {
+  const panel = await mount({view:managementFixture(),fetch:async()=>{throw new Error('模拟更新失败')}})
+  panel.click('模型管理 1')
+  findAll(panel.tree, n => n.props['aria-label'] === '搜索管理模型')[0].props.onChange({target:{value:'xyz-missing'}})
+  panel.rerender()
+  await confirmPanel(panel, '一键应用所有上游更新')
+  assert.match(panel.text(), /模拟更新失败.*没有符合筛选的模型/)
+  assert.equal(findAll(panel.tree, n => n.props.role === 'alert').length, 1)
+  assert.doesNotMatch(panel.text(), /检查完成|未改动模型配置|保留人工设置 0 项/)
+})
+
+test('scheduled results distinguish automatic inheritance from models edited by the user', async () => {
+  const view = managementFixture()
+  const item = view.review.models[0]
+  Object.assign(item,{installed:true,writeMode:'override',canAdopt:false})
+  view.adoptions = { overrides: [{provider:item.provider,modelId:item.id,field:'name',mode:'follow',value:item.name}] }
+  view.metadata = { lastSync: { reason:'schedule', source:'upstream', updated:1, locked:2, skipped:0 } }
+  const panel = await mount({view})
+  panel.click('模型管理 1')
+  assert.match(panel.text(), /自动更新.*更新 1 项.*保留人工设置 2 项/)
+  assert.match(panel.text(), /撤销跟随更新/)
+  panel.click('我改过')
+  assert.match(panel.text(), /没有符合筛选的模型/)
+  panel.click('全部')
+  assert.match(panel.text(), /Flash Fast/)
+  assert.equal(panel.calls.length, 0)
 })

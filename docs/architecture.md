@@ -25,6 +25,8 @@
 
 ## 运行路径
 
+4.1.2 将模型资料写入集中到模型管理。模型选择仅提交 `visibility`。手动 `check` 仅刷新来源证据。`apply-upstream` 与每日任务共用写入流程，要求本次目录完整、模型 ID 唯一、路由相符和字段归属明确。批量操作保留显隐，不应用社区目录数据。每日任务用独立游标记录已尝试的时段，手动检查和应用不改变游标。普通新增和变更由 `lib/catalog/review-edits.js` 校验预览。临时接入由 `lib/adoption.js` 核对地址和协议，`lib/adoption-settings.js` 核对写入归属。独立的 `probe` 请求才会触发调用测试。
+
 **目录检查。** `targets.js` 将宿主注册表与 `settings.describe({redactSecrets:true})` 的有效配置连接，再用 `llm.listModels(provider)` 确认可用模型。限定单一供应商时，其他供应商的目录和凭证都可以跳过。`discovery.listModels()` 依次尝试协议阶梯，成功即返回。网关需要知道每个模型的协议归属，才使用 `listAll()`。批量校验共享本次读取的宿主目录，下一次保存会重新读取。路由身份绑定端点及凭证信息的摘要，避免把旧供应商的证据当成本路由的依据。
 
 **保存与撤销。** `controller.js` 编排写入，`plan.js` 生成模型列表的变更。提交前读取最新配置，带 revision 调用 `settings.mutate`，保留写前快照。隐藏模型由宿主侧 `ctx.modelController.catalog()` 投影移除（`catalog-visibility.js`）；4.0.0 已删除选择器覆盖层与全局可见性 ABI，不再复制或改写官方模型选择器。模型字段的复核要求路由、revision、候选来源和值仍与预览一致。账本落盘失败时，字段回滚先确认宿主版本和插件刚写入的内容。旧的 `prune` 请求返回 409；另一个 `cleanup` API 只接受显式指定且宿主注册表未识别的键，面板仅展示待核对项。

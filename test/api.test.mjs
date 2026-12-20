@@ -24,6 +24,7 @@ function stubController() {
     logger: { error() {} },
     async view() { return view },
     async check(body) { calls.push(['check', body]); return { results: [] } },
+    async applyUpstream(body) { calls.push(['apply-upstream', body]); return { results: [], sync: { updated: 0 } } },
     async apply(body) { calls.push(['apply', body]); return { written: ['x'] } },
     async remove(body) { calls.push(['remove', body]); return { removed: body.id } },
     async ignore(body) { calls.push(['ignore', body]); return { ignored: body.ids } },
@@ -79,6 +80,7 @@ test('each documented verb reaches its controller method with the body', async (
   const request = mount(controller)
   const cases = [
     ['check', { provider: 'google' }],
+    ['apply-upstream', {}],
     ['apply', { provider: 'google', ids: ['a'] }],
     ['remove', { provider: 'google', id: 'a' }],
     ['ignore', { provider: 'google', ids: ['a'] }],
@@ -96,6 +98,24 @@ test('each documented verb reaches its controller method with the body', async (
     assert.equal(reply.json.ok, true, `${verb} should answer ok`)
   }
   assert.deepEqual(controller.calls.map(([name]) => name), cases.map(([verb]) => verb))
+})
+
+test('apply-upstream requires a distinct empty POST and check cannot request the writer', async () => {
+  const controller = stubController()
+  const request = mount(controller)
+  const forged = { reason: 'schedule', applyUpdates: true, provider: 'google' }
+  assert.equal((await request('POST', '/model-sync/api/check', forged)).status, 200)
+  assert.equal(controller.calls[0][1].reason, 'manual')
+  assert.equal(controller.calls[0][1].applyUpdates, undefined)
+  assert.equal((await request('GET', '/model-sync/api/apply-upstream')).status, 405)
+  assert.equal((await request('POST', '/model-sync/api/apply-upstream', forged)).status, 400)
+  assert.equal((await request('POST', '/model-sync/api/apply-upstream', {}, { origin: 'https://other.example' })).status, 403)
+  assert.equal(controller.calls.length, 1)
+  const applied = await request('POST', '/model-sync/api/apply-upstream', {})
+  assert.equal(applied.status, 200)
+  assert.equal(applied.json.sync.updated, 0)
+  assert.deepEqual(Object.keys(controller.calls[1][1]), ['signal'])
+  assert.ok(controller.calls[1][1].signal instanceof AbortSignal)
 })
 
 test('browser cross-site writes are refused before the controller sees them', async () => {
@@ -173,7 +193,9 @@ test('every verb the panel sends has a handler on this side', async () => {
     readFile(new URL('../lib/api.js', import.meta.url), 'utf8'),
   ])
   const verbs = new Set()
-  for (const match of client.matchAll(/\b(?:act|call)\('([a-z-]+)'/g)) verbs.add(match[1])
+  // act() labels busy state; the actual methods come from calls, preview
+  // plans and the management page's dedicated upstream action.
+  for (const match of client.matchAll(/\b(?:call|plan|upstreamAction)\('([a-z-]+)'/g)) verbs.add(match[1])
   assert.ok(verbs.size >= 10, `expected the panel to use the api, saw ${String(verbs.size)} verbs`)
   for (const verb of verbs) {
     assert.ok(api.includes(`'${verb}'`), `the api has no handler for the verb "${verb}"`)
@@ -418,4 +440,18 @@ test('F5: a gateway-route client disconnect aborts discovery before it can write
   assert.equal(captured.aborted, true)
   assert.equal(writes, 1)
   assert.equal(reply.status, 499)
+})
+
+test('scheduled-at exposes just the completion timestamp, without loading provider data', async () => {
+  const controller = stubController()
+  controller.view = () => assert.fail('the status request must not load the entire view')
+  let latest = null
+  controller.lastScheduledAt = () => latest
+  const request = mount(controller)
+  const url = '/model-sync/api/scheduled-at'
+  assert.deepEqual(await request('GET', url), {status:200,json:{ok:true,at:null}})
+  latest = 1234567890000
+  assert.deepEqual(await request('GET', url), {status:200,json:{ok:true,at:latest}})
+  assert.equal((await request('GET', url, undefined, { 'sec-fetch-site':'cross-site' })).status, 403)
+  assert.deepEqual(controller.calls,[])
 })

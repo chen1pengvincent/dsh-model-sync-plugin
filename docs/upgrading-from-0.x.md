@@ -1,4 +1,4 @@
-# 从旧版升级到 4.x（DSH 0.3.x，含 4.1.1）
+# 从旧版升级到 4.x（DSH 0.3.x，含 4.1.2）
 
 4.0.0 起（含 4.1.0）只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 起、0.4.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。
 
@@ -6,7 +6,7 @@
 
 **供应商配置不需要你动，面板仍在「设置 → 模型管理」；隐藏模型改为宿主侧目录投影，不再复制或改写官方模型选择器。**
 
-- 你已有的 provider 配置（地址、密钥、headers、显式 `models` 清单）不会被 4.x 自动改写；自动同步只维护已配置供应商的模型清单与隐藏偏好，绝不静默新增 `providers.*` 键；4.1.0 的临时接入/临时修正必须由用户显式点击触发并会记录来源账本。
+- 4.1.2 的一键应用和定时任务只更新已接入模型的可跟随参数。地址、密钥、headers、模型 ID、显隐和受保护的人工值保持原样。只有确认临时接入才会新增独立的 `providers.*` 键。
 - 账本在 `<profile>/model-sync/state.json`，4.x 使用 `version: 2`（含 4.1.0 的 `adoptions` 字段）；`version: 1` 会在首次启动时自动迁移并保留全部选择。无法识别或损坏的账本会被改名归档为同目录下的 `state.json.rejected-<时间>.json`，不会静默覆盖。
 - 写前脱敏快照在 `<profile>/model-sync/snapshots/`（保留最近 20 份）；当前面板不提供一键恢复按钮，需要时请对照快照 JSON 在 DSH「设置 → 模型」中手工恢复。
 
@@ -17,7 +17,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.2/dsh-model-sync-4.1.2.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH。
@@ -36,7 +36,7 @@ node scripts/dev/pack.mjs
 打开 **设置 → 模型管理**：
 
 - 顶部「检查更新」「自检」可用；隐藏模型是否生效由宿主侧目录投影决定，未生效时面板会在页头给出警告。
-- 在「模型管理」勾选/取消勾选对话下拉框可见的模型并保存；「待确认模型信息」只显示仍需人工确认的字段；「同步历史」记录检查与修改。
+- 在「模型管理」接入模型、核对来源、修改参数。进入「模型选择」勾选对话菜单可见的模型并保存。「同步历史」记录检查与修改。
 - 输入模态仅支持 DSH 0.3 能表达的 **文本 / 图片**；不再提供音频/视频/PDF 选项。
 
 ### 3. 核对旧路由（如适用）
@@ -57,10 +57,10 @@ node scripts/dev/pack.mjs
 ## 常见问题
 
 **Q：升级后模型列表变短了？**
-A：先在「模型管理」核对勾选状态，再到官方「设置 → 模型」核对配置和路由。
+A：先在「模型选择」核对勾选状态，再到官方「设置 → 模型」核对配置和路由。
 
 **Q：怎么重新显示 DeepSeek 官方模型？**
-A：在「模型管理」刷新目录，展开 DeepSeek，勾选模型并保存。
+A：在「模型管理」刷新目录，切换到「模型选择」，展开 DeepSeek，勾选模型并保存。
 
 **Q：`opencode` 显示「无法检查」？**
 A：它的地址写在每个模型上、路由本身没有 `baseURL`。插件自带一张地址表（`lib/endpoints.js`）去问；如果连这张表里的地址也不通，卡片会说明原因。

@@ -54,7 +54,7 @@ The two `PROTOCOLS` lists have different jobs and ordering: one defines gateway 
 
 ### ADR-003: temporary adoptions are explicit, provenance-owned, and self-retiring
 
-Temporary adoption lives in `lib/adoption.js` (pure rules), `lib/adoption-probe.js` (pre-write live probe), and controller methods that write through the existing settings adapter with a snapshot. Automatic sync still never creates a provider; only an explicit user action may create a dedicated custom provider for a model the installed catalog cannot resolve on a mixed-protocol route, or write leaf `modelOverrides` fields for an installed model. The ledger records the source value each plugin-owned field replaced; when the installed catalog ships the official value, reconciliation removes only plugin-owned fields, hides a superseded provider as a compatibility alias, and never overwrites user-authored fields.
+The management tab owns model writes. Selection writes visibility only. Manual checks refresh evidence. The bulk action and daily scheduler update eligible fields from a fresh, complete upstream listing after checking ownership, route identity and capacity limits. The scheduler persists a separate cursor for missed runs. `lib/catalog/review-edits.js` validates the exact preview and field changes. `lib/adoption.js` resolves same-origin candidate routes. `lib/adoption-settings.js` validates ownership, snapshots and rolls back failed writes. A separate `probe` action in `lib/adoption-probe.js` is the only entry point for an inference test. An explicit adoption can create a new provider. Retiring it verifies ownership and configuration references.
 
 ## Progress
 

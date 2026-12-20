@@ -160,6 +160,7 @@ test('a model check follows the Anthropic and Gemini cursors and keeps each mode
       const result = await listModels(options)
       assert.deepEqual(result.models.map(({ id }) => id), ['first', 'second'])
       assert.equal(result.complete, true)
+      assert.equal(result.duplicateIds, true, 'a deduplicated listing cannot authorize automatic updates')
       const first = listingUrl(baseURL, api)
       const cursor = api === 'google-generative-ai' ? 'pageToken' : 'after_id'
       assert.deepEqual(urls, [first, first + '&' + cursor + '=second-page'])

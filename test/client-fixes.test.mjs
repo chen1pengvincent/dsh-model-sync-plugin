@@ -256,7 +256,7 @@ test('N-13: the manage tab labels follow the active locale', async () => {
   const locale = makeLocale('en')
   const panel = await mount({ options: { view: view() }, locale, props: { expandedProvider: 'alpha' } })
   const text = panel.text()
-  for (const label of ['All', 'Shown', 'Hidden', 'Select all', 'Clear all', 'Maintenance & diagnostics', '2 shown / 3', 'Models']) {
+  for (const label of ['All', 'Shown', 'Hidden', 'Select all', 'Clear all', 'Maintenance & diagnostics', '2 shown / 2', 'Model selection', 'Model management']) {
     assert.ok(text.includes(label), `English manage label "${label}" missing from: ${text.slice(0, 400)}`)
   }
   // The filter buttons and state badges must not fall back to Chinese.
@@ -315,11 +315,18 @@ test('MH-05: the metadata editor offers only text and image modalities', async (
   const panel = await mount({
     options: { view: view({ review: { models: [model], history: [], pendingCount: 1 } }) },
   })
-  panel.clickButton('待确认模型信息')
+  panel.clickButton('模型管理')
+  panel.findAll((n) => n.props['aria-label'] === '修改输入能力')[0].props.onClick()
+  panel.render()
   const text = panel.text()
   assert.match(text, /文本/)
   assert.match(text, /图像/)
-  assert.doesNotMatch(text, /音频|视频|PDF/)
+  const inputs = findAll(panel.findAll((n) => n.props.role === 'group' && n.props['aria-label'] === '输入能力')[0], (n) => n.props.type === 'checkbox')
+  assert.equal(inputs.length, 2)
+  assert.equal(inputs[0].props.disabled, true)
+  assert.equal(inputs[1].props.disabled, false)
+  assert.match(text, /不能写入音频、视频或 PDF/)
+  assert.doesNotMatch(text, /仅采用这次|采用并跟随上游/)
 })
 
 /* ───────────────────────── N-15: tabs and keyboard ───────────────────────── */
