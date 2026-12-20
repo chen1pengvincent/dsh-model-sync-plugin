@@ -29,7 +29,7 @@ function createRuntime() {
     useCallback: (fn) => fn,
     useEffect: () => undefined,
     useMemo: (fn) => fn(),
-    useRef: (value) => ({ current: value }),
+    useRef: (value) => react.useState(() => ({ current: value }))[0],
     useState(initial) {
       const values = slots.get(current) ?? []
       const index = cursor.get(current) ?? 0
@@ -483,6 +483,68 @@ test('blocked candidates offer temporary adoption, name drift offers an override
   assert.equal(body.baseURL, 'https://gw.example/v1')
   assert.equal(body.contextWindow, 1000000)
   assert.equal(body.maxTokens, 384000)
+  assert.equal(findAll(panel.tree, (node) => node.type === 'dialog').length, 0, 'successful adoption closes the form')
+})
+
+test('temporary notices coexist with the native dialog; failed adoption stays visible in the form', async () => {
+  const payload = view()
+  payload.providers[0].adoptionCandidates = [{
+    id: 'm-four', api: 'openai-completions', baseURL: 'https://gw.example/v1', name: 'New Model',
+    contextWindow: 1000000, maxTokens: 384000, compatFrom: 'm-one',
+  }]
+  payload.providers[0].check.added.push({ id: 'm-four', name: 'New Model', blocked: '待确认模型调用协议' })
+  payload.providers[0].nameDrift = [{ id: 'm-one', currentName: 'Old Model', upstreamName: 'New Model' }]
+  payload.adoptions = {
+    providers: [{ provider: 'alpha-adopted-m-four', sourceProvider: 'alpha', modelId: 'm-four', status: 'active' }],
+    overrides: [{ provider: 'alpha', modelId: 'm-one', field: 'name', value: 'New Model' }],
+  }
+  let reply, replyCheck
+  const panel = await mount({ view: payload, props: { expandedProvider: 'alpha' }, fetch(url) {
+    if (url.endsWith('/adopt')) return new Promise((resolve) => { reply = resolve })
+    if (url.endsWith('/check')) return new Promise((resolve) => { replyCheck = resolve })
+    assert.ok(url.endsWith('/display-models'))
+    return { ok: true, status: 200, async json() { return { ok: true, groups: [] } } }
+  } })
+  const paneChildren = () => findAll(panel.tree, (node) => node.props?.className === 'pane')[0]
+    .children.flat(Infinity).filter((node) => node && typeof node === 'object' && node.props)
+    .map((node) => node.props.className)
+  const [list] = findAll(panel.tree, (node) => node.props.className === 'list')
+  assert.equal(findAll(list, (node) => node.props.className === 'adopt-notice').length, 1, 'notices scroll with the model list')
+  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'foot'])
+  const check = panel.buttons('检查更新')[0].props.onClick()
+  panel.rerender()
+  assert.equal(panel.buttons('临时接入…')[0].props.disabled, true, 'adoption waits for the ongoing check')
+  replyCheck({ ok: true, status: 200, async json() { return { ok: true, view: payload } } })
+  await check
+  panel.rerender()
+  panel.click('临时接入…')
+  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'adopt-dialog', 'foot'])
+  const dialog = () => findAll(panel.tree, (node) => node.type === 'dialog')[0]
+  assert.ok(dialog(), 'a native dialog lets the browser handle focus and top-layer layout')
+  const send = panel.buttons('确认探活并接入')[0].props.onClick()
+  panel.rerender()
+  assert.equal(panel.buttons('确认探活并接入')[0].props.disabled, true)
+  const [status] = findAll(dialog(), (node) => node.props.role === 'status')
+  assert.equal(status.props.tabIndex, -1, 'the busy status can hold focus while controls are disabled')
+  assert.match(textOf(status), /正在探活并接入模型/)
+  let prevented = 0
+  dialog().props.onCancel({ preventDefault: () => { prevented++ } })
+  panel.rerender()
+  assert.ok(dialog(), 'a native cancel must not dismiss a pending request')
+  reply({ ok: false, status: 400, headers: { get: () => 'application/json' }, async json() {
+    return { ok: false, error: '测试：上游拒绝探活' }
+  } })
+  await send
+  panel.rerender()
+  const [alert] = findAll(dialog(), (node) => node.props.role === 'alert')
+  assert.equal(alert.props.tabIndex, -1, 'the failure can receive focus and scroll into view')
+  assert.match(textOf(alert), /上游拒绝探活/)
+  assert.equal(panel.buttons('确认探活并接入')[0].props.disabled, false, 'a failed request permits retry')
+  dialog().props.onCancel({ preventDefault: () => { prevented++ } })
+  panel.rerender()
+  assert.equal(prevented, 2)
+  assert.equal(dialog(), undefined)
+  assert.deepEqual(paneChildren(), ['filter-bar', 'list', 'foot'])
 })
 
 test('saving visibility no longer touches the removed global selector ABI', async () => {

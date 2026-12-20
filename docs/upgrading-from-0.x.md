@@ -1,4 +1,4 @@
-# 从旧版升级到 4.x（DSH 0.3.x，含 4.1.0）
+# 从旧版升级到 4.x（DSH 0.3.x，含 4.1.1）
 
 4.0.0 起（含 4.1.0）只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，0.3.0-rc.1 起、0.4.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。
 
@@ -17,7 +17,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH。

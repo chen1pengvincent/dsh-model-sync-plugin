@@ -3,7 +3,7 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-4.1.0-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-4.1.1-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
@@ -13,12 +13,12 @@
 >
 > | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 > | :--- | :--- | :--- |
-> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.0** | [dsh-model-sync-4.1.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz) |
+> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.1** | [dsh-model-sync-4.1.1.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz) |
 > | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.0。
+> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.1。
 >
-> **Version compatibility / routing:** Use **v4.1.0** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. DSH 0.3.0-rc.4 passes 631 tests (615 passed, 16 conditionally skipped, 0 failed) with its bundled Node 24.22.3. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.0.
+> **Version compatibility / routing:** Use **v4.1.1** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.1.
 
 ---
 
@@ -115,7 +115,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.0/dsh-model-sync-4.1.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
@@ -137,7 +137,7 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3
 node scripts/dev/pack.mjs
 
 # 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
-plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.0-local.<stamp>.tgz
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.1-local.<stamp>.tgz
 #    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
 
 # 3. 重启 DSH 后核对

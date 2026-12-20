@@ -462,6 +462,22 @@ test('v3.1.2 review rows keep identity, current status and evidence status in th
   assert.ok(source.includes("['none','正常（无当前问题）']"), 'normal models can be filtered explicitly')
 })
 
+test('the manage pane keeps the list flexible when optional adoption children render', async () => {
+  const source = await readFile(SOURCE, 'utf8')
+  const css = source.match(/const CSS = `([\s\S]*?)`/)[1].replace(/\/\*[\s\S]*?\*\//g, '')
+  const rules = (selector) => [...css.matchAll(/([^{}]+)\{([^{}]*?)\}/g)]
+    .filter(([, selectors]) => selectors.split(',').map((name) => name.trim()).includes(selector))
+    .map(([, , declarations]) => declarations)
+  const pane = rules('.dsh-ms .pane').join(';')
+  assert.doesNotMatch(pane, /grid-template-rows\s*:|display\s*:\s*(inline-)?grid\b/)
+  assert.match(pane, /display\s*:\s*flex\b/)
+  assert.match(pane, /flex-direction\s*:\s*column\b/)
+  assert.match(rules('.dsh-ms .pane > .list').join(';'), /flex\s*:\s*1\s+1\s+0\b/)
+  assert.match(rules('.dsh-ms .list').join(';'), /overflow\s*:\s*auto\b/)
+  assert.match(rules('.dsh-ms .adopt-row > span').join(';'), /overflow-wrap\s*:\s*anywhere\b/)
+  assert.match(rules('.dsh-ms .adopt-dialog').join(';'), /overflow\s*:\s*auto\b/)
+})
+
 test('v3.1.2 keeps the original blue-and-white management dimensions', async () => {
   const source = await readFile(SOURCE, 'utf8')
   for (const invariant of [
