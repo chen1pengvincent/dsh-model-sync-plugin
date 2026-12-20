@@ -3,22 +3,22 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-4.1.1-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-4.1.2-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-> **版本与兼容性** — 4.1.x 只支持 **DSH 0.3.x**（`engines.dsh: ^0.3.0-rc.1`，即 0.3.0-rc.1 起、0.4.0 之前）。DSH **0.3.0-rc.1 / 0.3.0-rc.2** 已通过加载、契约预检与宿主 E2E；**0.3.0-rc.4** 已使用其自带 **Node 24.22.3** 完成 **631 项回归**（615 通过、16 项条件跳过、0 失败），并在真实 rc.4 影子宿主上完成临时接入/临时修正端到端验证。4.1.x 不包含旧内核兼容代码，宿主会以 `incompatible-version` 拒绝不兼容安装。它用宿主侧目录投影实现“对话下拉框隐藏模型”，不再复制或改写官方模型选择器。
+> **版本与兼容性**　4.1.2 面向 DSH 0.3.x（`^0.3.0-rc.1`）。本次在 0.3.0-rc.4 的独立测试环境中验证安装、模型目录、显示选择和写入。测试使用本地模拟供应商，不消耗真实账户额度。
 >
 > **按内核选择固定版本 / Choose the release pinned to your kernel：**
 >
 > | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 > | :--- | :--- | :--- |
-> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.1** | [dsh-model-sync-4.1.1.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz) |
+> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.2** | [dsh-model-sync-4.1.2.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.2/dsh-model-sync-4.1.2.tgz) |
 > | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.1。
+> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.2。
 >
-> **Version compatibility / routing:** Use **v4.1.1** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.1.
+> **Version compatibility / routing:** Use **v4.1.2** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.2.
 
 ---
 
@@ -48,31 +48,33 @@
 | :--- | :--- | :--- |
 | **新模型上线慢** | 手动去官网翻 API 文档、复制一长串模型 ID、手改配置文件，改错一个标点就报错 | 点击 **「检查更新」**（或每天定时自动检查），新模型自动出现在列表中，按需启用 |
 | **下拉菜单太臃肿** | 一个厂商动辄三四十个历史快照模型，全挤在聊天选择框里，找常用模型像大海捞针 | 在 **「模型管理」** 里像列购物清单一样打勾——只把你常用的主力模型留在对话下拉框 |
-| **模型参数拿不准** | 不知道新模型最大支持多少 Token、能不能看图、支持哪些推理档位，只能盲填 | 自动比对**官方接口**与 **models.dev**，发现参数冲突或缺漏时在 **「待确认模型信息」** 高亮提醒，一键采用候选值 |
+| **模型参数拿不准** | 不知道新模型最大支持多少 Token、能不能看图、支持哪些推理档位，只能盲填 | 自动比对**官方接口**与 **models.dev**，发现参数冲突或缺漏时在 **「模型管理」** 高亮提醒，一键采用候选值 |
 | **网络与协议折腾** | 海外接口直连超时，或者厂商接口协议与宿主默认协议不一致导致无法对话 | 一键开启 **「模型请求跟随系统代理」**，配合本地回环网关自动搞定协议转换 |
 | **怕改坏本地配置** | 手改 `config.yml` 怕把原有的 API Key 或其他配置冲掉 | **安全铁律**：只更新已配置供应商下的模型清单，**绝不擅自新增供应商键**；每次写入前自动保存脱敏配置快照（保留最近 20 份），便于人工比对与恢复 |
 
 ---
 
-## 📸 功能演示截图
+## 面板使用示例
 
-### 1. 模型管理与系统代理分流（勾选对话下拉框可见模型）
+下图使用示例数据，模型参数以实际供应商为准。
 
-在 **「模型管理」** 页签中，你可以一眼看到所有已配置的供应商（如 OpenAI、Anthropic、Google、DeepSeek、Moonshot Kimi 等），展开后直接勾选要在聊天输入框下拉菜单里显示的模型，并一键开启系统代理分流：
+### 1. 模型选择
 
-![模型管理与下拉框显示勾选](./docs/ui-manage.jpg)
+展开供应商，在按厂商分组的双列卡片中勾选已接入的模型。搜索、已显示及未显示筛选只影响当前视图。保存只改变对话菜单中的可见性。
 
-### 2. 待确认模型信息（官方 API 与 models.dev 参数核对）
+![按厂商分组的模型选择](./docs/ui-manage.jpg)
 
-当上游或 `models.dev` 的模型参数（上下文窗口、最大输出 Token、支持模态、推理档位）与本机不一致，或新发现的模型缺少关键字段时，插件不会盲目覆盖你的配置，而是放进 **「待确认模型信息」** 供你对比来源并一键确认：
+### 2. 模型管理
 
-![待确认模型信息与多源参数对比](./docs/ui-review.jpg)
+在左侧按供应商、厂商和模型定位条目。右侧每一行都列出当前值、参考来源和人工设置。选中「修改」可编辑字段，选中「对照来源」可同时核对各来源给出的值。已接入模型的地址和协议收在「调用配置」里。
 
-### 3. 同步历史（全链路变更留痕）
+![模型管理与逐项核对](./docs/ui-review.jpg)
 
-所有目录检查结果、新发现的候选模型、自动或人工确认的参数修改，都会在 **「同步历史」** 中按时间轴清晰记录，方便随时回溯：
+### 3. 同步历史
 
-![同步历史记录](./docs/ui-history.jpg)
+从详情进入相关记录时，只显示同一供应商和完整调用 ID 的事件。清除限定后可按名称、供应商或事件类型搜索。
+
+![按供应商和事件筛选同步历史](./docs/ui-history.jpg)
 
 ---
 
@@ -81,9 +83,9 @@
 1. **绝不越界修改供应商配置**：
    - 插件只读取你已经在 DSH 中配好的 `providers.<route>`，只在该供应商下维护模型目录与可见性，**永远不会偷偷新增未授权的 `providers.*` 条目**。
    - 你从未交给插件托管的供应商，它的 `models` 字段保持原样不动。
-2. **多源元数据交叉核验（三级可信度）**：
-   - 综合比对**供应商官方 API**、**[models.dev](https://models.dev)** 社区模型库与**本机已确认配置**。
-   - 自动标注可信度（`已核实` / `部分核实` / `字段差异` / `低可信度`），你手工改过并确认的值会被锁定保护，不会被后续自动同步冲掉。
+2. **字段来源与人工锁定**
+   - A 表示所支持的字段均由上游提供。B 表示需 DSH 内置目录补齐。C 表示还用到了 models.dev 中精确匹配的模型。D 表示仍有资料缺失，包括可选的推理档位。
+   - 人工设置单独展示。分级只说明资料完整性和来源，调用权限、剩余额度和实际效果需要另行核实。
 3. **本机协议转换网关（`127.0.0.1`）**：
    - 针对需要 `openai-responses`、`google-generative-ai` 等原生协议或特定推理档位参数的路由，在本地回环端口自动完成协议适配，不经过任何第三方中转服务器，API Key 始终只发往你配置的官方/上游地址。
 4. **写前快照保护**：
@@ -115,7 +117,7 @@
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.1/dsh-model-sync-4.1.1.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.2/dsh-model-sync-4.1.2.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
@@ -137,7 +139,7 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3
 node scripts/dev/pack.mjs
 
 # 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
-plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.1-local.<stamp>.tgz
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.2-local.<stamp>.tgz
 #    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
 
 # 3. 重启 DSH 后核对
@@ -150,21 +152,34 @@ Release 安装后，插件目录只含运行所需文件，不含 `scripts/`、`
 
 ### 三步上手
 
-1. 打开 DeepSeek Harness **设置 → 模型管理**（插件设置页）。
-2. 如果你使用 OpenAI / Claude / Gemini 等需要代理的服务，打开顶部的 **「模型请求跟随系统代理」** 开关，然后点击 **「检查更新」**。
-3. 在各厂商卡片下**勾选你想在聊天框里看到的模型**，点击右下角 **「保存模型选择」**；如果 **「待确认模型信息」** 标签带有数字角标，点进去核对并确认推荐的上下文长度或推理档位即可。
+1. 打开 **设置 → 模型管理**，按需开启系统代理。在「模型管理」中点 **检查上游** 读取最新目录。手动检查和自查不会把模型参数写回 DSH。
+2. 在 **模型管理** 里选择模型。可直接接入、补齐资料、临时接入，或在支持的供应商下手动新增、复制后修改。将更改加入草稿，预览并确认保存。不同模型的草稿各自保留，关闭面板后未保存的草稿会丢弃。
+3. 新接入的模型默认隐藏。进入 **模型选择** 勾选并保存，随后即可在对话菜单里找到。系统代理、连接设置、自查和原有「检查更新」集中在「模型选择」。
 
-### 临时接入与临时修正（官方目录更新前可用）
+### 检查和更新
 
-当上游已经发布新模型（例如 `deepseek-v4.1-flash-fast`），但 DSH 内置目录还没有收录、或来源路由混用多种协议导致宿主无法推断协议时：
+| 在「模型管理」操作 | 结果 |
+|---|---|
+| **检查上游** | 刷新供应商目录和参考资料，供逐项核对。与「模型选择」里的「检查更新」一样，保留现有配置。 |
+| **一键应用所有上游更新** | 先重新获取全部供应商的目录，再更新已接入模型的可跟随字段。当前搜索和筛选不限制范围。展开结果可按供应商核对更新、保留、跳过和失败情况。 |
+| **自动检查并应用** | 默认关闭，升级保留原开关。开启后每天按本机时间执行相同的安全更新。错过整点时下次启动补查一次。修改时间或首次开启从下一次整点计划开始生效。 |
 
-1. 先点「检查更新」，让上游目录出现在面板中。
-2. 对显示「暂不可选」的候选模型点击 **「临时接入…」**，确认调用协议与调用地址后点「确认探活并接入」。插件会先发送一个最小请求探活，通过后才创建独立的自定义供应商（例如 `opencode-go-adopted-…`），复用来源供应商的 `apiKeyEnv` 引用，不复制密钥。
-3. 官方内置目录开始支持该模型后，插件会在下次启动或检查时自动把临时入口标记为兼容别名并从下拉框隐藏；可在面板顶部通知处点击 **「清理临时接入」** 删除它（仍被默认模型等配置引用时会拒绝清理）。
+手动批量和自动更新仅使用本次查到的上游资料。上游没提供的字段、人工锁定、在 DSH 中手动修改的值和归属不明的旧值都会保留。目录不完整、ID 重复、调用路径变化或参数与上下文限制冲突时，跳过相关供应商或字段。新模型仍需手动接入。批量与自动更新不改变调用 ID、地址、协议或对话显隐，也不发送推理请求。「同步历史」中可以按「应用上游更新」筛选结果。
 
-当内置目录已有该模型、但上游显示名更新（例如 1017 → 1214）时，模型卡片会提示「上游显示名已更新」，点击「临时修正为 …」只写入该模型的 `modelOverrides` 叶子字段，不替换整份内置目录；官方目录接管后自动移除，手工改过的字段不会被覆盖或删除。面板顶部可查看并「撤销临时修正」。
+### 调用配置和人工设置
 
-> 安全边界：自动同步仍然不会静默新增 provider；临时接入和临时修正都必须由用户显式点击触发，写入前保存脱敏快照并记录来源账本，写入后核对失败会自动恢复。
+- **同一供应商、同一调用 ID** 的显示名从 1017 变为 1214 时，可只更新名称。名称变更不会改写调用 ID、地址、协议或历史会话。不同 ID 分开处理。上游没有披露底层版本时，插件不能判断实际运行的是哪个版本。
+- **锁定单个字段**。例如，上游最大输出原为 512K，你保存了 200K，此后上游变为 1500K。当前配置仍为 200K。选择「保留我的值」后同一差异不再提醒。「仅采用这次」使用新值并锁定。「采用并跟随上游」解除该项锁定。保存时会检查上下文窗口能否容纳新的最大输出。
+- 「模型选择 → 连接设置」中的定时检查与「模型管理 → 自动检查并应用」共用一套开关和时间。
+- **输入能力** 支持文本、图像、多选，至少一项。DSH 0.3.0-rc.4 不能把音频、视频、PDF 写成独立输入类型。实际发送能力取决于模型和宿主。推理档位可多选，也可全部关闭。宿主仅允许供应商统一配置的参数会显示为只读。
+
+### 临时接入和调用测试
+
+当上游提供了新 ID（例如 `deepseek-v4.1-flash-fast`），而内置目录尚未支持时，在 **模型管理** 检查调用协议和同源地址，选择「预览临时接入」并确认。插件会为该模型写入独立入口，沿用原供应商的凭证引用。普通接入继续使用原供应商。账号托管、网关转发或缺少合适凭证引用的路由可能无法创建临时入口。
+
+保存只检查配置。只有确认「调用测试」时才会发送一次真实推理请求，可能产生费用。测试遇到 429、额度不足或网络故障时，已保存的设置保留。仅图像模型无法进行文本测试。
+
+当 DSH 目录正式支持同一模型，插件在启动核对时可将临时入口隐藏为兼容别名。确认旧会话不再需要它后，可在详情中清理。清理前会核对归属、外部修改和配置引用。对已安装模型的临时修正也可按字段撤销。
 
 ### 模型请求跟随系统代理
 
@@ -217,6 +232,6 @@ export ELECTRON_RUN_AS_NODE=1
 
 - **Pain-free Model Discovery**: Polls `/models` across OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot Kimi, xAI Grok, Qwen, Zhipu, MiniMax, OpenCode, and Ollama without ever adding unauthorized `providers.*` keys.
 - **Clean Chat Model Selector**: Check or uncheck models per provider to keep your chat model dropdown clean and focused.
-- **Temporary Adoption & Overrides**: An explicit user action can create an isolated custom provider for a newly published model after a live probe, or override one field of an installed model; both are retired automatically once the installed catalog ships the official value.
-- **Multi-Source Metadata Verification**: Cross-checks `contextWindow`, `maxTokens`, multimodal input capabilities, and `reasoningEfforts` between official provider APIs and `models.dev`, highlighting discrepancies in a dedicated **Pending Review** tab.
+- **Temporary adoption** creates a dedicated route only after confirmation. Saving never runs inference. An optional, separate test may consume quota.
+- **Model management** compares provider, installed catalog and exact models.dev evidence per field. Manual locks have a separate column. Keep a local value, adopt an update once or follow future changes.
 - **Smart System Proxy & Local Protocol Gateway**: Applies the active proxy and bypass rules to supported model requests. Protocol translation is available through an optional loopback gateway.

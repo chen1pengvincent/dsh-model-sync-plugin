@@ -126,7 +126,7 @@ function initialState(dir) {
     document: {
       [PIAI]: {
         providers: {
-          google: { apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, models: [{ id: 'gemini-4-argon' }] },
+          google: { api: 'google-generative-ai', apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE, models: [{ id: 'gemini-4-argon' }] },
         },
       },
     },
@@ -148,7 +148,7 @@ test('unload cancels an in-flight provider check and waits for it to finish', as
     await release.promise
     return { api: 'google-generative-ai', models: [{ id: 'gemini-4-argon', maxTokens: 500 }] }
   }
-  const check = controller.check({ reason: 'schedule' })
+  const check = controller.runScheduledCheck()
   const signal = await entered.promise
   let disposed = false
   const disposing = controller.dispose().then(() => { disposed = true })
@@ -176,7 +176,7 @@ test('disposal while taking the autofill snapshot prevents a late host write', a
     entered.resolve()
     await resume.promise
   }
-  const check = controller.check()
+  const check = controller.runScheduledCheck()
   await entered.promise
   const disposing = controller.dispose()
   resume.resolve()
@@ -247,6 +247,111 @@ test('disposal during a boot catalog fetch cancels it without arming a late time
   await start
   assert.equal(controller.bootTimer, undefined)
   assert.equal(controller.store.data.selfCheck, undefined)
+})
+
+function localClock(t) {
+  const at = (day, hour, minute = 0) => new Date(2026, 6, day, hour, minute).getTime()
+  let now = at(5, 11)
+  t.mock.method(Date, 'now', () => now)
+  const timer = globalThis.setTimeout
+  t.mock.method(globalThis, 'setTimeout', (fn, delay, ...args) =>
+    fn.constructor.name === 'AsyncFunction' ? { fn, delay, unref() {} } : timer(fn, delay, ...args))
+  return { at, advance: (day, hour, minute) => { now = at(day, hour, minute) } }
+}
+
+test('a newly enabled schedule waits for the next local hour and a restart catches up one slot only', async t => {
+  const { at, advance } = localClock(t)
+  const dir = await mkdtemp(join(tmpdir(), 'model-sync-catch-up-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const state = initialState(dir)
+  const first = await boot(state)
+  await first.settings({ schedule: { enabled: true, hour: 9 } })
+  assert.equal(first.dueScheduledAt(), undefined)
+  assert.equal(first.nextScheduledAt(), at(6, 9))
+  assert.equal(state.writes.length, 0)
+  await first.dispose()
+  advance(8, 11)
+  const second = await boot(state)
+  const slot = at(8, 9)
+  let calls = 0
+  second.list = async () => {
+    calls++
+    return { api: 'google-generative-ai', models: [{ id: 'gemini-4-argon', name: 'New' }] }
+  }
+  await second.start()
+  assert.equal(second.timer.delay, 1500)
+  assert.equal(second.dueScheduledAt(), slot)
+  assert.equal(calls, 0)
+  await second.check()
+  assert.equal(second.dueScheduledAt(), slot, 'manual reads cannot advance the daily cursor')
+  assert.equal(second.lastScheduledAt(), null)
+  assert.equal(state.writes.length, 0)
+  await second.timer.fn()
+  assert.equal(calls, 2, 'only one catch-up request after the manual read')
+  assert.equal(state.writes.length, 1)
+  assert.equal(second.store.data.scheduleCursor.after, slot)
+  assert.equal(second.lastScheduledAt(), at(8, 11))
+  assert.equal((await second.view()).metadata.lastScheduledAt, at(8, 11))
+  advance(8, 12)
+  await second.check()
+  await second.applyUpstream()
+  assert.equal(second.store.data.metadata.lastSync.at, at(8, 12))
+  assert.equal(second.lastScheduledAt(), at(8, 11))
+  assert.equal(second.dueScheduledAt(), undefined)
+  await second.dispose()
+  const third = await boot(state)
+  await third.start()
+  assert.equal(third.dueScheduledAt(), undefined)
+  assert.equal(third.lastScheduledAt(), at(8, 11))
+  assert.equal(third.timer.delay, at(9, 9) - Date.now())
+  advance(9, 9)
+  await third.timer.fn()
+  assert.equal(third.store.data.scheduleCursor.after, at(9, 9))
+  assert.equal(third.lastScheduledAt(), at(9, 9))
+  await third.settings({ schedule: { hour: 8 } })
+  assert.equal(third.dueScheduledAt(), undefined, 'changing the hour does not run a past slot')
+  await third.settings({ schedule: { enabled: false } })
+  assert.equal(third.timer, undefined)
+  assert.equal(third.store.data.scheduleCursor, undefined)
+  await third.dispose()
+})
+
+test('a busy or unpersisted schedule claim is deferred, failed directory reads do not loop on restart', async t => {
+  const { at } = localClock(t)
+  const dir = await mkdtemp(join(tmpdir(), 'model-sync-deferred-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const state = initialState(dir)
+  const controller = await boot(state)
+  controller.store.data.schedule = { enabled: true, hour: 9 }
+  controller.store.data.summary = { reason: 'schedule', at: at(2, 9) }
+  await controller.start()
+  const cursor = controller.store.data.scheduleCursor
+  assert.equal(controller.dueScheduledAt(), at(5, 9))
+  controller.busy = 'manual'
+  await controller.timer.fn()
+  assert.equal(controller.timer.delay, 60_000)
+  assert.equal(controller.store.data.scheduleCursor, cursor)
+  controller.busy = undefined
+  let calls = 0
+  controller.list = async () => { calls++; throw new Error('offline') }
+  const save = controller.store.save.bind(controller.store)
+  controller.store.save = async () => { throw new Error('disk full') }
+  await controller.timer.fn()
+  assert.equal(calls, 0)
+  assert.equal(controller.store.data.scheduleCursor, cursor)
+  assert.equal(controller.timer.delay, 60_000)
+  controller.store.save = save
+  await controller.timer.fn()
+  assert.equal(calls, 1)
+  assert.equal(controller.store.data.scheduleCursor.after, at(5, 9))
+  assert.equal(controller.store.data.metadata.lastSync.incomplete.length, 1)
+  await controller.dispose()
+  const restarted = await boot(state)
+  await restarted.start()
+  assert.equal(restarted.dueScheduledAt(), undefined)
+  assert.equal(restarted.timer.delay, at(6, 9) - Date.now())
+  assert.deepEqual(state.writes, [])
+  await restarted.dispose()
 })
 
 test('a restart keeps the schedule, the ignore list and the self-check, and writes nothing', async () => {

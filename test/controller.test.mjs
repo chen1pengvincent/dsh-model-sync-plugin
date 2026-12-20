@@ -17,6 +17,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { Controller } from '../lib/controller.js'
+import { readListing } from '../lib/discovery.js'
 import { indexModelsDev } from '../lib/catalog/models-dev.js'
 import { additionOp, buildModelsWrite, removalOp, restoreOp } from '../lib/plan.js'
 import { foreignProviderKeys } from '../lib/targets.js'
@@ -136,6 +137,537 @@ function harness(options = {}) {
   return { ctx, document, writes, settings }
 }
 
+test('4.1.2 compares every source independently and a 200K manual limit survives a 512K → 1500K refresh', async t => {
+  const id = 'gemini-x'
+  const model = { id, name: '旧名称', contextWindow: 2_000_000, maxTokens: 200_000, input: ['text'] }
+  const touched = []
+  const { controller, document, dir, writes } = await controllerFor({
+    googleProfile: { api: 'openai-completions' }, googleModels: [model], onVisibilityChanged: (providers) => touched.push(providers),
+  })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
+  const builtIn = { ...model, name: '内置名称', maxTokens: 512_000 }
+  let supplied = { ...model, maxTokens: 512_000 }
+  controller.list = async () => ({ models: [supplied], api: 'openai-completions' })
+  controller.nativeCatalog = async () => [builtIn]
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === id)
+  await controller.check({ provider: 'google' })
+  const initial = await row()
+  assert.equal(initial.grade, 'C', 'only reasoning comes from models.dev')
+  assert.equal(initial.fields.maxTokens.locked, true)
+  assert.equal(initial.canIgnore, false, 'a discrepancy requires a field decision')
+  assert.deepEqual(initial.fields.maxTokens.sources,
+    { official: 512_000, host: 512_000, 'models.dev': 100, user: 200_000 })
+  // Matching a supplied name cannot grant automatic write permission.
+  await controller.saveReview({ ...initial, changes: {
+    maxTokens: { mode: 'keep' },
+    name: { candidateSource: 'official', mode: 'follow', value: model.name },
+  } })
+  assert.equal((await row()).pending, false)
+  await controller.store.load()
+  assert.equal((await row()).fields.maxTokens.acknowledged, true)
+  supplied = { ...supplied, maxTokens: 1_500_000, name: '新名称' }
+  await controller.check({ provider: 'google' })
+  assert.equal(writes.length, 0, 'checking does not save the name or the limit')
+  assert.equal((await row()).fields.maxTokens.acknowledged, false)
+  assert.equal((await row()).fields.maxTokens.latest, 1_500_000)
+  assert.equal((await row()).pending, true)
+  const result = await controller.runScheduledCheck({ provider: 'google' })
+  assert.deepEqual(result.sync.incomplete, [])
+  const actual = () => document[PIAI].providers.google.models[0]
+  assert.equal(actual().name, '新名称')
+  assert.equal(actual().id, id)
+  assert.equal(actual().maxTokens, 200_000)
+  assert.deepEqual(touched, [['google']])
+  assert.deepEqual(controller.visibility(), [])
+  const event = (await controller.view()).review.history.find((item) => item.field === 'name')
+  assert.equal(event.from, '旧名称')
+  assert.equal(event.to, '新名称')
+  await controller.saveReview({ ...await row(), changes: {
+    maxTokens: { value: 1_500_000, mode: 'follow', candidateSource: 'official' },
+    name: { value: '我的名称', mode: 'manual' },
+    reasoningEfforts: { value: false, mode: 'manual' },
+    input: { value: ['image'], mode: 'manual' },
+  } })
+  assert.equal((await row()).fields.maxTokens.locked, false)
+  supplied = { ...supplied, name: '另一次更新', maxTokens: 1_600_000 }
+  await controller.runScheduledCheck({ provider: 'google' })
+  assert.equal(actual().maxTokens, 1_600_000)
+  assert.equal(actual().name, '我的名称')
+  assert.equal(actual().reasoningEfforts, false)
+  assert.deepEqual(actual().input, ['image'])
+  assert.equal((await row()).fields.name.latest, '另一次更新')
+  assert.equal((await row()).fields.name.acknowledged, false)
+  assert.equal((await row()).fields.reasoningEfforts.value, false)
+  assert.deepEqual((await row()).fields.input.value, ['image'])
+})
+
+test('4.1.2 upstream image-only and explicit reasoning-off survive parsing, comparisons and follow', async t => {
+  const id = 'sample'
+  const model = { id, contextWindow: 16000, maxTokens: 2000, input: ['text'], reasoningEfforts: { low: 'low' } }
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.nativeCatalog = async () => [model]
+  const published = { id, input_modalities: ['image'], reasoning: false }
+  controller.list = async () => ({ api: 'google-generative-ai', models: readListing({ data: [published] }) })
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === id)
+  await controller.check({ provider: 'google' })
+  const before = await row()
+  assert.deepEqual(before.fields.input.sources.official, ['image'])
+  assert.equal(before.fields.reasoningEfforts.sources.official, false)
+  await controller.saveReview({ ...before, changes: {
+    input: { value: ['image'], mode: 'follow', candidateSource: 'official' },
+    reasoningEfforts: { value: false, mode: 'follow', candidateSource: 'official' },
+  } })
+  const actual = () => document[PIAI].providers.google.models[0]
+  assert.deepEqual(actual().input, ['image'])
+  assert.equal(actual().reasoningEfforts, false)
+  published.input_modalities = ['text']
+  published.reasoning = { supported_efforts: ['high'] }
+  await controller.runScheduledCheck({ provider: 'google' })
+  assert.deepEqual(actual().input, ['text'])
+  assert.deepEqual(actual().reasoningEfforts, { high: 'high' })
+  published.input_modalities = ['image']
+  published.reasoning = false
+  await controller.runScheduledCheck({ provider: 'google' })
+  assert.deepEqual(actual().input, ['image'])
+  assert.equal(actual().reasoningEfforts, false)
+})
+
+test('4.1.2 absent temporary fields are not manual locks and superseded or detached routes are read-only', async t => {
+  const id = 'temp-model'
+  const fields = { name: 'Existing', contextWindow: 16000, maxTokens: 2000, input: ['text'] }
+  const { controller, dir, document } = await controllerFor({
+    extraProviders: { temp: { api: 'openai-completions', models: [{ id, ...fields }] } },
+  })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const legacy = { provider: 'temp', sourceProvider: 'google', modelId: id, fields, status: 'active',
+    apiKeyEnv: 'GOOGLE_API_KEY', baseURL: GOOGLE_BASE }
+  controller.store.data.adoptions.providers.temp = legacy
+  controller.list = async () => ({ models: [{ id, ...fields, maxTokens: 4000 }] })
+  await controller.check({ provider: 'google' })
+  const row = async () => (await controller.view()).review.models.find((item) => item.provider === 'temp')
+  const active = await row()
+  assert.equal(active.fields.reasoningEfforts.locked, false)
+  assert.equal(active.fields.reasoningEfforts.source, undefined)
+  assert.equal(active.fields.maxTokens.locked, true, 'an existing 4.1.1 choice remains protected')
+  assert.equal(active.fields.maxTokens.candidate, 4000)
+  assert.equal(active.pending, true)
+  assert.equal(active.writeMode, 'adopt')
+  assert.equal(active.canAdopt, true)
+  legacy.status = 'superseded'
+  const retired = await row()
+  assert.equal(retired.writeMode, 'none')
+  assert.equal(retired.canAdopt, false)
+  assert.equal(retired.pending, false)
+  assert.deepEqual(retired.editableFields, [])
+  legacy.status = 'active'
+  document[PIAI].providers.google.baseURL = 'https://replacement.example/v1'
+  await controller.check({ provider: 'google' })
+  const detached = await row()
+  assert.equal(detached.writeMode, 'none')
+  assert.equal(detached.fields.maxTokens.candidate, undefined)
+})
+
+test('4.1.2 a revert verifies the preview and only releases the owning route’s fallback', async t => {
+  const id = 'gemini-x'
+  const { controller, dir, document } = await controllerFor({ googleModels: [{ id }] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
+  await controller.autoFillMetadata(await controller.freshTarget('google', PIAI))
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === id)
+  const before = await row()
+  assert.equal(before.canRevert, true)
+  await controller.saveReview({ ...before, changes: { name: { value: 'New' } } })
+  await assert.rejects(controller.revertMetadata(before), /重新核对/)
+  document[PIAI].providers.google.baseURL = 'https://other.example'
+  assert.equal((await row()).canRevert, false)
+  await assert.rejects(controller.revertMetadata({ provider: 'google', id }), /没有可撤销/)
+  assert.equal(document[PIAI].providers.google.models[0].maxTokens, 100)
+  document[PIAI].providers.google.baseURL = GOOGLE_BASE
+  await controller.revertMetadata(await row())
+  assert.equal(document[PIAI].providers.google.models[0].maxTokens, undefined)
+  assert.equal(document[PIAI].providers.google.models[0].name, 'New')
+})
+
+test('4.1.2 keeping one discrepancy does not acknowledge others or unlock an external edit', async t => {
+  const model = { id: 'sample', contextWindow: 16000, maxTokens: 2000, input: ['text'] }
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const offered = { ...model, contextWindow: 32000, maxTokens: 8000 }
+  controller.list = async () => ({ api: 'google-generative-ai', models: [offered] })
+  controller.nativeCatalog = async () => [{ ...model, maxTokens: 5000 }]
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === model.id)
+  await controller.check({ provider: 'google' })
+  const before = await row()
+  await assert.rejects(controller.saveReview({ ...before, decision: 'keep' }), /指定要保留的字段/)
+  await controller.saveReview({ ...before, decision: 'keep', field: 'contextWindow' })
+  assert.deepEqual((await row()).issues.map((issue) => issue.field), ['maxTokens'])
+  await controller.saveReview({ ...await row(), changes: {
+    maxTokens: { value: 5000, mode: 'once', candidateSource: 'host' },
+  } })
+  const accepted = await row()
+  assert.equal(accepted.pending, false)
+  assert.equal(accepted.fields.maxTokens.locked, true)
+  assert.equal(accepted.fields.maxTokens.value, 5000)
+  assert.equal(accepted.fields.maxTokens.source, 'host')
+  assert.equal(accepted.fields.maxTokens.latest, 8000)
+  document[PIAI].providers.google.models[0].maxTokens = 3000
+  await controller.runScheduledCheck({ provider: 'google' })
+  const external = (await row()).fields.maxTokens
+  assert.equal(external.value, 3000)
+  assert.equal(external.external, true)
+  assert.equal(external.acknowledged, false)
+  assert.equal(external.locked, true)
+})
+
+test('4.1.2 a temporary candidate binds the routing hint and cannot use failed checks', async t => {
+  const id = 'pending'
+  const { controller, dir } = await controllerFor({ googleProfile: { modelOverrides: { 'gemini-4-argon': { maxTokens: 500 } } } })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.nativeCatalog = async () => [{ id: 'gemini-4-argon', api: 'google-generative-ai', maxTokens: 1000 }]
+  const model = { id, api: 'openai-completions', baseURL: GOOGLE_BASE + '/openai' }
+  controller.list = async () => ({ models: [structuredClone(model)], api: 'openai-completions' })
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === id)
+  await controller.check({ provider: 'google' })
+  const preview = await row()
+  assert.equal(preview.canApply, false)
+  assert.equal(preview.canAdopt, true)
+  assert.equal(preview.fields.name.editable, true)
+  model.api = 'anthropic-messages'
+  model.baseURL = GOOGLE_BASE + '/anthropic'
+  await controller.check({ provider: 'google' })
+  assert.notEqual((await row()).fingerprint, preview.fingerprint)
+  controller.list = async () => { throw new Error('offline') }
+  await controller.check({ provider: 'google' })
+  assert.equal((await row()).canAdopt, false)
+  assert.equal((await row()).fields.name.editable, false)
+})
+
+test('4.1.2 only configured model routes report a safe live connection, never a candidate endpoint', async t => {
+  const id = 'gemini-4-argon'
+  const { controller, document, dir } = await controllerFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.nativeCatalog = async () => [{ id, api: 'google-generative-ai', baseUrl: 'https://other.example/v1' }]
+  const models = readListing({ data: [
+    { id, api: { openai: { base_url: 'https://other.example/v1' } } },
+    { id: 'pending', api: { anthropic: { baseURL: GOOGLE_BASE + '/anthropic' } } },
+    { id: 'multi', api: { openai: { base_url: GOOGLE_BASE }, anthropic: { base_url: GOOGLE_BASE + '/other' } } },
+    { id: 'unknown', api: { api: { base_url: GOOGLE_BASE } } },
+    { id: 'known', api: { 'openai-responses': { base_url: GOOGLE_BASE } } },
+  ] })
+  controller.list = async () => ({ models, api: 'openai-completions' })
+  await controller.check({ provider: 'google' })
+  const catalog = controller.store.data.checks.google.catalog
+  const visible = (await controller.view()).providers.find((row) => row.provider === 'google').check.catalog
+  assert.equal(visible[0].baseURL, undefined)
+  assert.equal(visible[0].api, undefined)
+  assert.equal(visible[1].baseURL, GOOGLE_BASE + '/anthropic')
+  assert.deepEqual(catalog.map((row) => row.api), ['openai-completions', 'anthropic-messages', undefined, undefined, 'openai-responses'])
+  const rows = async () => (await controller.view()).review.models.filter((item) => item.provider === 'google')
+  const [live, pending] = await rows()
+  assert.equal(live.protocol, 'google-generative-ai')
+  assert.equal(live.callBaseURL, GOOGLE_BASE)
+  assert.equal(pending.protocol, undefined)
+  assert.equal(pending.callBaseURL, undefined)
+  const route = document[PIAI].providers.google
+  route.api = 'openai-responses'
+  route.baseURL = 'https://user:password@host.example/v1'
+  const [configured] = await rows()
+  assert.equal(configured.protocol, 'openai-responses')
+  assert.equal(configured.callBaseURL, undefined)
+  route.baseURL = 'https://host.example/v1?access_token=do-not-display'
+  assert.equal((await rows())[0].callBaseURL, undefined)
+})
+
+test('4.1.2 an inherited row uses installed evidence, not the already overridden effective value', async t => {
+  const id = 'gemini-4-argon'
+  const { controller, dir } = await controllerFor({ googleProfile: { modelOverrides: { [id]: { maxTokens: 500 } } } })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.nativeCatalog = async () => [{ id, name: 'Installed', contextWindow: 3000, maxTokens: 1000, input: ['text'] }]
+  controller.list = async () => ({ models: [{ id, name: 'Upstream', maxTokens: 1200, reasoningEfforts: false }] })
+  await controller.check({ provider: 'google' })
+  const model = (await controller.view()).review.models.find((row) => row.id === id)
+  assert.equal(model.writeMode, 'override')
+  assert.equal(model.grade, 'B')
+  assert.equal(model.fields.maxTokens.value, 500)
+  assert.equal(model.fields.maxTokens.sources.host, 1000)
+  assert.equal(model.fields.maxTokens.sources.official, 1200)
+  assert.equal(model.fields.maxTokens.sources.user, 500)
+  assert.equal(model.fields.maxTokens.external, true)
+  assert.equal(model.fields.maxTokens.editable, true, 'external fields require an explicit preview to take over')
+  assert.equal(model.fields.input.sources.official, undefined, 'the synthetic fallback is never labeled as upstream')
+  assert.deepEqual(model.fields.input.sources.host, ['text'])
+  assert.equal(model.fields.reasoningEfforts.candidate, false)
+  assert.equal(model.fields.name.editable, true)
+  assert.equal(model.editableFields.includes('maxTokens'), true)
+  assert.equal(model.editableFields.includes('name'), true)
+})
+
+test('4.1.2 adding an ordinary model uses the exact preview, defaults to hidden and keeps user choices', async t => {
+  const model = { id: 'new', name: 'New', input: ['text'], maxTokens: 5000, contextWindow: 30000, reasoningEfforts: false }
+  const { controller, document, dir, writes } = await controllerFor({ googleModels: [{ id: 'existing' }] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.list = async () => ({ models: [model] })
+  controller.nativeCatalog = async () => []
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === model.id)
+  await controller.check({ provider: 'google' })
+  const before = await row()
+  assert.equal(before.grade, 'A')
+  assert.equal(before.canApply, true)
+  assert.equal(before.installed, false)
+  await assert.rejects(controller.apply({ ...before, ids: [model.id], fingerprint: 'stale' }), /已变化/)
+  await assert.rejects(controller.apply({ ...before, ids: [model.id], changes: { maxTokens: { mode: 'manual', value: 40000 } } }), /最大输出/)
+  assert.equal(writes.length, 0)
+  const result = await controller.apply({ ...before, ids: [model.id], changes: { maxTokens: { value: 2000, mode: 'manual' } } })
+  assert.deepEqual(result.hidden, [['google', model.id]])
+  assert.deepEqual(document[PIAI].providers.google.models, [{ id: 'existing' }, { ...model, maxTokens: 2000 }])
+  await controller.store.load()
+  const saved = await row()
+  assert.equal(saved.writeMode, 'review')
+  assert.equal(saved.fields.name.locked, false)
+  assert.equal(saved.fields.maxTokens.locked, true)
+  assert.equal(saved.fields.maxTokens.latest, 5000)
+  assert.equal(saved.pending, false)
+  assert.equal(saved.fields.reasoningEfforts.value, false)
+  assert.equal(writes.length, 1)
+})
+
+test('4.1.2 rejected provider readings cannot authorize additions, and ignored candidates return on change', async t => {
+  const model = { id: 'new', contextWindow: 1000, maxTokens: 100, input: ['text'] }
+  const { controller, dir, writes } = await controllerFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.list = async () => ({ models: [structuredClone(model)] })
+  const row = async () => (await controller.view()).review.models.find((item) => item.id === model.id)
+  await controller.check({ provider: 'google' })
+  assert.equal((await row()).canIgnore, true)
+  await controller.saveReview({ ...await row(), decision: 'ignore' })
+  assert.equal((await row()).canIgnore, false)
+  assert.equal((await row()).pending, false)
+  model.maxTokens = 150
+  await controller.check({ provider: 'google' })
+  assert.equal((await row()).pending, true)
+  controller.list = async () => { throw new Error('offline') }
+  await controller.check({ provider: 'google' })
+  assert.equal((await row()).canApply, false)
+  await assert.rejects(controller.apply({ provider: 'google', ids: [model.id] }), /check this provider/)
+  assert.equal(writes.length, 0)
+})
+
+test('4.1.2 legacy names cannot follow a different source with the same provider and model ID', async t => {
+  const model = { id: 'one', name: 'Old' }
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  let name = 'Old'
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ ...model, name }] })
+  await controller.check({ provider: 'google' })
+  controller.metadataRecord('google', 'one').name = 'Old'
+  document[PIAI].providers.google.baseURL = 'https://replacement.example/v1'
+  name = 'Unrelated'
+  await controller.runScheduledCheck({ provider: 'google' })
+  assert.equal(document[PIAI].providers.google.models[0].name, 'Old')
+  assert.equal((await controller.view()).review.models.find((row) => row.id === 'one').fields.name.external, true)
+})
+
+test('4.1.2 a suppressed settings mutation cannot publish a successful edit or pin', async t => {
+  const model = { id: 'one', contextWindow: 30000 }
+  const { controller, dir, settings } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [model] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const before = (await controller.view()).review.models.find((item) => item.id === model.id)
+  settings.mutate = async () => {}
+  await assert.rejects(controller.saveReview({ ...before, changes: { maxTokens: { value: 5000 } } }), /与预览不一致/)
+  assert.equal(controller.metadataState().records.google, undefined)
+  assert.deepEqual(controller.metadataState().logs, [])
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ ...model, maxTokens: 5000 }] })
+  const result = await controller.runScheduledCheck({ provider: 'google' })
+  assert.match(result.sync.incomplete[0].reason, /与预览不一致/)
+  assert.equal(result.sync.updated, 0)
+  assert.equal(controller.metadataState().records.google, undefined)
+})
+
+test('one-click rereads all providers and writes only fresh, compatible, unlocked official values', async t => {
+  const model = { id: 'gemini-x', maxTokens: 200_000, compat: { supportsStore: false } }
+  const { controller, document, dir, writes } = await controllerFor({
+    googleModels: [model, { id: 'local-only' }], googleProfile: { api: 'google-generative-ai' },
+    deepseek: { models: [{ id: 'deepseek-chat' }] },
+  })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.store.data.hiddenModels = [['google', model.id]]
+  controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
+  controller.nativeCatalog = async () => [{ id: model.id, api: 'google-generative-ai', input: ['text', 'image'] }]
+  const offered = { id: model.id, name: 'Before', maxTokens: 512_000, contextWindow: 2_000_000 }
+  const addresses = []
+  controller.list = async ({ baseURL }) => {
+    addresses.push(baseURL)
+    return { api: baseURL === GOOGLE_BASE ? 'google-generative-ai' : 'deepseek-models', models: baseURL === GOOGLE_BASE ? [structuredClone(offered), { id: 'new' }] : [{ id: 'deepseek-chat', name: 'Old' }] }
+  }
+  // A forged mode or reason on either public read path never enables writes.
+  await controller.check({ applyUpdates: true, reason: 'schedule' })
+  await controller.check({ applyUpdates: true, reason: 'apply-upstream' })
+  assert.deepEqual(writes, [])
+  addresses.length = 0
+  const forbidden = []
+  controller.modelsDevLoader = async () => { forbidden.push('models.dev') }
+  controller.probeChat = async () => { forbidden.push('probe') }
+  controller.reconcileAdoptions = async () => { forbidden.push('retire') }
+  const original = controller.list
+  controller.list = async (options) => {
+    const response = await original(options)
+    if (options.baseURL !== GOOGLE_BASE) throw new Error('provider offline')
+    return response
+  }
+  offered.name = 'New'
+  offered.maxTokens = 1_500_000
+  offered.reasoningEfforts = false
+  const { sync } = await controller.applyUpstream()
+  assert.equal(addresses.length, 2)
+  assert.deepEqual(forbidden, [])
+  assert.equal(sync.providers, 2)
+  assert.equal(sync.updated, 3)
+  assert.equal(sync.locked, 1)
+  assert.equal(sync.skipped, 0)
+  assert.deepEqual(sync.incomplete.map(({ provider }) => provider), ['deepseek-official'])
+  assert.deepEqual(sync.details.map(({ status, updated }) => [status, updated]), [['ok', 3], ['error', 0]])
+  assert.equal(writes.length, 1)
+  assert.deepEqual(document[PIAI].providers.google, {
+    api: 'google-generative-ai', baseURL: GOOGLE_BASE, apiKeyEnv: 'GOOGLE_API_KEY',
+    models: [{ ...model, name: 'New', contextWindow: 2_000_000, reasoningEfforts: false }, { id: 'local-only' }],
+  })
+  assert.deepEqual(document[DEEPSEEK].models, [{ id: 'deepseek-chat' }])
+  assert.deepEqual(controller.visibility(), [['google', model.id]])
+  const { history } = (await controller.view()).review
+  assert.ok(history.some((row) => row.type === 'upstream' && row.provider === 'deepseek-official' && row.status === 'error'))
+  assert.ok(history.some((row) => row.type === 'field' && row.field === 'name' && row.to === 'New'))
+  assert.equal((await controller.applyUpstream()).sync.updated, 0)
+  assert.equal(writes.length, 1, 'repetition does not mutate the profile')
+})
+
+test('batch and scheduler skip incomplete or ambiguous evidence, route mismatches and invalid limits', async t => {
+  const id = 'sample'
+  const { controller, document, dir } = await controllerFor({
+    googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id, maxTokens: 4000 }, { id: 'ambiguous' }, { id: 'origin' }],
+    deepseek: { models: [{ id: 'deepseek-chat' }], maxTokens: 1000 },
+  })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const offered = { id, name: 'Safe', contextWindow: 2000 }
+  for (const listing of [
+    { models: [offered], complete: false },
+    { models: [offered, { ...offered, name: 'Conflicting' }] },
+    { models: [offered], duplicateIds: true },
+  ]) {
+    controller.list = async () => structuredClone(listing)
+    const { sync } = await controller.runScheduledCheck({ provider: 'google' })
+    assert.equal(sync.incomplete.length, 1)
+    assert.equal(sync.updated, 0)
+    assert.equal(document[PIAI].providers.google.models[0].name, undefined)
+  }
+  controller.list = async ({ baseURL }) => ({ api: baseURL === GOOGLE_BASE ? 'google-generative-ai' : 'deepseek-models', models: baseURL === GOOGLE_BASE
+    ? [offered, { id: 'ambiguous', api: 'anthropic-messages', name: 'Wrong protocol' },
+      { id: 'origin', baseURL: 'https://other.example/v1', name: 'Wrong origin' }]
+    : [{ id: 'deepseek-chat', maxTokens: 2000, name: 'Valid', reasoningEfforts: { high: 'high' } }] })
+  const { sync } = await controller.applyUpstream()
+  assert.equal(sync.updated, 2)
+  assert.equal(sync.skipped, 4)
+  assert.deepEqual(sync.details[0].skipReasons, [
+    { reason: '容量限制冲突', count: 1 }, { reason: '调用路径或协议不匹配', count: 2 },
+  ])
+  assert.deepEqual(sync.details[1].skipReasons, [{ reason: '容量限制冲突', count: 1 }])
+  assert.doesNotMatch(JSON.stringify(sync.details), /other\.example|Wrong origin/)
+  assert.deepEqual(document[PIAI].providers.google.models, [
+    { id, maxTokens: 4000, name: 'Safe' }, { id: 'ambiguous' }, { id: 'origin' },
+  ])
+  assert.deepEqual(document[DEEPSEEK].models, [{ id: 'deepseek-chat', name: 'Valid' }])
+})
+
+test('a batch skips gateway-managed routes and detects layer changes during the snapshot', async t => {
+  const { controller, document, dir, writes } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id: 'sample' }] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const profile = document[PIAI].providers.google
+  profile.baseURL = 'http://127.0.0.1:41234/g/google'
+  controller.store.data.gateway = {
+    entries: { google: { routeId: 'google', routedPort: 41234, previousBaseURL: GOOGLE_BASE } },
+  }
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ id: 'sample', contextWindow: 10000 }] })
+  const run = () => controller.runScheduledCheck({ provider: 'google' })
+  assert.match((await run()).sync.incomplete[0].reason, /网关托管/)
+  profile.baseURL = GOOGLE_BASE
+  controller.snapshotMetadata = async () => { profile.models.push({ id: 'new-layer' }) }
+  assert.match((await run()).sync.incomplete[0].reason, /模型清单与生效配置不一致/)
+  assert.deepEqual(writes, [])
+  assert.deepEqual(profile.models, [{ id: 'sample' }, { id: 'new-layer' }])
+})
+
+test('a cancelled batch cannot start a settings edit after snapshotting', async t => {
+  const { controller, dir, writes } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: [{ id: 'sample' }] })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  controller.list = async () => ({ api: 'google-generative-ai', models: [{ id: 'sample', contextWindow: 10000 }] })
+  const abort = new AbortController()
+  controller.snapshotMetadata = async () => {
+    await assert.rejects(controller.applyUpstream(), { status: 409 })
+    await assert.rejects(controller.setVisibility([{ provider: 'google', id: 'sample', visible: false }]), { status: 409 })
+    abort.abort()
+  }
+  await assert.rejects(controller.applyUpstream({ signal: abort.signal }), { name: 'AbortError' })
+  assert.deepEqual(writes, [])
+})
+
+test('explicit names and old records require matching route and source proof before unattended updates', async t => {
+  const legacy = ['official', 'host', 'models.dev', undefined, 'unknown'].map((source, i) => ({
+    source, model: { id: 'm' + i, name: 'Mine', maxTokens: 10_000, contextWindow: 50_000 },
+  }))
+  const bare = { id: 'bare', name: 'Mine' }
+  const models = [bare, ...legacy.map(({ model }) => model)]
+  const { controller, document, dir } = await controllerFor({ googleProfile: { api: 'google-generative-ai' }, googleModels: models })
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const target = await controller.freshTarget('google', PIAI)
+  for (const { source, model } of legacy) {
+    const record = controller.metadataRecord('google', model.id)
+    for (const field of ['name', 'maxTokens']) record.fields[field] = {
+      source, value: model[field],
+      ...(!source || source === 'unknown' ? { routeIdentity: controller.listingRoute(target).identity } : {}),
+    }
+  }
+  const run = async name => {
+    controller.list = async () => ({ api: 'google-generative-ai', models: models.map(({ id }) => ({
+      id, name, ...(id === bare.id ? {} : { maxTokens: 20_000 }),
+    })) })
+    return controller.runScheduledCheck({ provider: 'google' })
+  }
+  await run('Vendor A')
+  await run('Mine')
+  await controller.store.load()
+  const { sync } = await run('Vendor B')
+  assert.equal(sync.updated, 0)
+  assert.equal(sync.locked, 11)
+  assert.deepEqual(document[PIAI].providers.google.models, models)
+  const rows = (await controller.view()).review.models.filter((row) => row.provider === 'google')
+  assert.ok(rows.every(({ fields }) => fields.name.locked && fields.name.external))
+  const choice = rows.find(({ id }) => id === bare.id)
+  await controller.saveReview({ ...choice, changes: {
+    name: { value: 'Vendor B', mode: 'follow', candidateSource: 'official' },
+  } })
+  assert.equal((await run('Vendor C')).sync.updated, 1)
+  assert.equal(document[PIAI].providers.google.models[0].name, 'Vendor C')
+})
+
+test('read-only checks and bulk writes report unreadable configured catalogs without leaking their errors', async t => {
+  const { controller, dir, ctx } = await controllerFor()
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const llm = ctx.get('llm')
+  const listModels = llm.listModels
+  llm.listModels = async provider => {
+    if (provider === 'google') throw new Error('DO-NOT-RETURN')
+    return listModels(provider)
+  }
+  controller.list = async () => ({ models: [{ id: 'deepseek-chat' }] })
+  for (const result of [await controller.check(), await controller.applyUpstream()]) {
+    assert.equal(result.sync.providers, 2)
+    assert.deepEqual(result.sync.incomplete, [{ provider: 'google', reason: '无法读取已配置的模型清单' }])
+    assert.equal(result.results.find((row) => row.provider === 'google').status, 'error')
+    assert.doesNotMatch(JSON.stringify(result), /DO-NOT-RETURN/)
+  }
+})
+
 test('membership swaps the only configured model in one write and offers it again when listed upstream', async () => {
   const current = 'gemini-4-argon'
   const replacement = 'gemini-4-neon'
@@ -184,7 +716,7 @@ test('removal-only does not need a check and preserves unchanged model metadata'
 test('model review separates route identity, evidence, pending and user decisions', async () => {
   const id = 'shared-model'
   const model = { id, contextWindow: 10000, maxTokens: 5000, input: ['text'] }
-  const { controller, dir } = await controllerFor({ googleModels: [model], extraProviders: { other: { models: [{ id }] } } })
+  const { controller, dir } = await controllerFor({ googleModels: [model], extraProviders: { other: { models: [{ ...model }] } } })
   try {
     controller.store.data.checks = {
       google: { status: 'ok', at: 1, catalog: [model], reviewFacts: { [id]: { ...model, maxTokens: 6000 } } },
@@ -203,7 +735,8 @@ test('model review separates route identity, evidence, pending and user decision
     await controller.saveReview({ ...await reviewed(), decision: 'keep' })
     const after = await reviewed()
     assert.equal(after.level, 'unverified')
-    assert.equal(after.pending, true)
+    assert.equal(after.pending, false, 'keeping the current value acknowledges this exact difference')
+    assert.equal(after.fields.maxTokens.acknowledged, true)
     assert.equal(after.fields.maxTokens.locked, true)
     assert.equal(after.fields.maxTokens.value, 5000)
     controller.store.data.checks.google.catalog[0] = { ...model, maxTokens: 7000 }
@@ -224,7 +757,7 @@ test('model review separates route identity, evidence, pending and user decision
 })
 
 test('ignore lasts until the affected upstream value changes', async () => {
-  const model = { id: 'gemini-x', contextWindow: 1000, input: ['text'] }
+  const model = { id: 'gemini-x', name: 'Gemini X', contextWindow: 1000, input: ['text', 'image'] }
   const { controller, dir } = await controllerFor({ googleModels: [model] })
   try {
     const get = async () => (await controller.view()).review.models.find((row) => row.id === model.id)
@@ -283,16 +816,16 @@ test('a listing for an old endpoint cannot be applied after the route changes', 
 
 test('a skipped provider does not repeat the previous provider’s update count', async () => {
   const id = 'sample'
-  const { controller, dir, writes } = await controllerFor({ googleModels: [{ id }] })
+  const { controller, dir, writes } = await controllerFor({ googleProfile: { api: 'openai-completions' }, googleModels: [{ id }] })
   try {
     controller.proxyState = async () => ({ enabled: false, available: false })
     controller.list = async ({ baseURL }) => ({
       api: 'openai-completions',
       models: baseURL === GOOGLE_BASE ? [{ id, contextWindow: 123456 }] : [],
     })
-    const { sync } = await controller.check()
+    const { sync } = await controller.runScheduledCheck()
     assert.equal(writes.length, 1)
-    assert.deepEqual(sync.fields, { updated: 1, promoted: 0, adopted: 0 })
+    assert.deepEqual(sync.fields, { updated: 1, promoted: 0, adopted: 0, locked: 0, skipped: 0 })
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -997,7 +1530,7 @@ test('metadata fallback fills every blank field on an explicit model list and is
   }
 })
 
-test('official values overwrite provisional user values and remove the model from the tab', async () => {
+test('existing 4.1.1 manual fields stay locked, even when fresh evidence would overwrite them', async () => {
   const model = { id: 'gemini-x', contextWindow: 1 }
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
@@ -1015,13 +1548,16 @@ test('official values overwrite provisional user values and remove the model fro
     const changed = await controller.autoFillMetadata(devTarget([model]))
     assert.equal(changed, 1)
     assert.deepEqual(document[PIAI].providers.google.models[0], {
-      id: 'gemini-x', contextWindow: 1000, maxTokens: 100,
+      id: 'gemini-x', contextWindow: 1,
       reasoningEfforts: { low: 'low', high: 'high' },
       input: ['text', 'image'],
     })
-    assert.equal(controller.metadataState().records.google['gemini-x'].pending, false)
     const view = await controller.view()
-    assert.equal(view.metadata.pendingCount, 0)
+    const row = view.review.models.find((model) => model.id === 'gemini-x')
+    assert.equal(row.fields.contextWindow.locked, true)
+    assert.equal(row.fields.contextWindow.latest, 1000)
+    assert.equal(row.fields.maxTokens.latest, 100)
+    assert.equal(row.pending, true)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -1053,7 +1589,10 @@ test('an official value that already matches promotes models.dev provenance with
         log: [],
       },
     }
-    const changed = await controller.autoFillMetadata(devTarget([model]))
+    const target = await controller.freshTarget('google', PIAI)
+    const identity = controller.listingRoute(target).identity
+    for (const row of Object.values(controller.metadataState().records.google[model.id].fields)) row.routeIdentity = identity
+    const changed = await controller.autoFillMetadata(target)
     assert.equal(changed, 0)
     assert.equal(writes.length, 0)
     assert.deepEqual(document[PIAI].providers.google.models[0], model)
@@ -1111,7 +1650,7 @@ test('editing and reverting provisional fields writes the setting and keeps user
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
     controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
-    await controller.autoFillMetadata(devTarget([model]))
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI))
     await controller.updateMetadata({ provider: 'google', id: 'gemini-x', field: 'contextWindow', value: 123 })
     assert.equal(document[PIAI].providers.google.models[0].contextWindow, 123)
     assert.equal(controller.metadataState().records.google['gemini-x'].fields.contextWindow.source, 'user')
@@ -1216,7 +1755,7 @@ test('the metadata tab shows the live settings value after a hand edit', async (
   }
 })
 
-test('an official value overrides a hand-written DSH value', async () => {
+test('external changes take precedence over newly available official values', async () => {
   const model = { id: 'gemini-x' }
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
@@ -1230,11 +1769,12 @@ test('an official value overrides a hand-written DSH value', async () => {
     const target = devTarget([edited])
     target.revision = 2
     await controller.autoFillMetadata(target)
-    assert.equal(document[PIAI].providers.google.models[0].contextWindow, 1000)
+    assert.equal(document[PIAI].providers.google.models[0].contextWindow, 999)
     const field = controller.metadataState().records.google['gemini-x'].fields.contextWindow
-    assert.equal(field.value, 1000)
-    assert.equal(field.source, 'official')
-    assert.equal(field.external, undefined)
+    assert.equal(field.value, 999)
+    assert.equal(field.source, 'user')
+    assert.equal(field.external, true)
+    assert.equal(field.reviewPinned, true)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -1268,7 +1808,7 @@ test('a reverted fallback is not silently filled again on the next auto-fill', a
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
     controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
-    await controller.autoFillMetadata(devTarget([model]))
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI))
     assert.equal(document[PIAI].providers.google.models[0].contextWindow, 1000)
     await controller.revertMetadata({ provider: 'google', id: 'gemini-x' })
     const afterRevert = document[PIAI].providers.google.models[0]
@@ -1295,7 +1835,7 @@ test('an official value can still replace a tombstoned fallback', async () => {
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
     controller.modelsDevIndex = indexModelsDev(DEV_PAYLOAD)
-    await controller.autoFillMetadata(devTarget([model]))
+    await controller.autoFillMetadata(await controller.freshTarget('google', PIAI))
     await controller.revertMetadata({ provider: 'google', id: 'gemini-x' })
     assert.equal(controller.metadataState().records.google['gemini-x'].rejected.contextWindow !== undefined, true)
     controller.store.data.checks = {
@@ -1449,7 +1989,7 @@ test('official input replaces the aggregator fallback without widening the route
   }
 })
 
-test('self-check forces a models.dev refresh and writes what it learned', async () => {
+test('self-check refreshes the models.dev evidence without changing any model', async () => {
   const model = { id: 'gemini-x' }
   const { controller, document, dir } = await controllerFor({ googleModels: [model] })
   try {
@@ -1460,16 +2000,18 @@ test('self-check forces a models.dev refresh and writes what it learned', async 
     }
     await controller.runSelfCheck()
     assert.deepEqual(calls, [true], 'the self-check must not accept the activation cache')
-    assert.deepEqual(document[PIAI].providers.google.models[0].input, ['text', 'image'])
+    assert.deepEqual(document[PIAI].providers.google.models[0], { id: model.id })
     const saved = JSON.parse(await readFile(join(dir, 'state.json'), 'utf8'))
     assert.equal(saved.metadata.lastSync.source, 'selfcheck')
-    assert.ok(saved.metadata.lastSync.updated >= 4)
+    assert.equal(saved.metadata.lastSync.updated, 0)
+    const row = (await controller.view()).review.models.find(({ id }) => id === model.id)
+    assert.deepEqual(row.fields.input.sources['models.dev'], ['text', 'image'])
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
 })
 
-test('check forces a models.dev refresh and reports the fields it updated', async () => {
+test('manual checks refresh comparison data but schedules only fill directly published fields', async () => {
   const model = { id: 'gemini-x' }
   const { controller, dir } = await controllerFor({ googleModels: [model] })
   try {
@@ -1482,10 +2024,15 @@ test('check forces a models.dev refresh and reports the fields it updated', asyn
     const result = await controller.check({ provider: 'google' })
     assert.deepEqual(calls, [true])
     assert.equal(result.sync.source, 'check')
-    assert.equal(result.sync.updated, 4)
+    assert.equal(result.sync.updated, 0)
+    assert.equal((await controller.view()).review.models.find((row) => row.id === model.id).fields.maxTokens.value, undefined)
+    const scheduled = await controller.runScheduledCheck({ provider: 'google' })
+    assert.equal(scheduled.sync.updated, 0)
+    assert.deepEqual(scheduled.sync.incomplete, [])
+    assert.deepEqual(calls, [true], 'a scheduled update does not fetch models.dev')
     const view = await controller.view()
-    assert.equal(view.metadata.lastSync.source, 'check')
-    assert.equal(view.metadata.lastSync.updated, 4)
+    assert.equal(view.metadata.lastSync.source, 'upstream')
+    assert.equal(view.metadata.lastSync.updated, 0)
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -1986,7 +2533,7 @@ test('MH-07: DeepSeek auto-fill never writes model-level reasoningEfforts; revie
   }
 })
 
-test('MH-08: DeepSeek Account is excluded from review rows and the pending count', async () => {
+test('MH-08: DeepSeek Account is visible as read-only and excluded from the pending count', async () => {
   const { controller, dir } = await controllerFor({ googleModels: [] })
   const target = {
     provider: 'deepseek-account', key: 'route_account', displayName: 'DeepSeek Account', adapter: 'pi-ai',
@@ -1997,7 +2544,10 @@ test('MH-08: DeepSeek Account is excluded from review rows and the pending count
   }
   try {
     const review = controller.reviewView([target])
-    assert.deepEqual(review.models, [])
+    assert.equal(review.models.length, 1)
+    assert.equal(review.models[0].writeMode, 'none')
+    assert.equal(review.models[0].installed, true)
+    assert.deepEqual(review.models[0].editableFields, [])
     assert.equal(review.pendingCount, 0)
   } finally {
     await rm(dir, { recursive: true, force: true })
