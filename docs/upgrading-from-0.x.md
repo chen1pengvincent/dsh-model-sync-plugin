@@ -1,6 +1,6 @@
-# 从旧版升级到 4.x（DSH 0.3.x / 0.4.x，含 4.2.0）
+# 从旧版升级到 5.x（DSH 0.3.x / 0.4.x，含 5.0.0）
 
-4.2.0 同时支持 **DSH 0.3.x 与 0.4.x**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)，不要安装 4.x：宿主会以 `incompatible-version` 拒绝加载。npm 包名自 4.2.0 起为 **`dsh-model-sync-plugin`**；npm 上的 `dsh-model-sync` 是其他维护者的无关包。升级保留 `<profile>/model-sync/` 数据目录、账本 v2 与既有模型配置。
+5.0.0 同时支持 **DSH 0.3.x 与 0.4.x**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前），**不兼容旧内核（DSH < 0.3.0）**。仍在 DSH 0.2.x 或更早内核的用户请继续使用 [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0)，不要安装 4.x/5.x：宿主会以 `incompatible-version` 拒绝加载。npm 包名自 5.0.0 起为 **`dsh-model-sync-plugin`**；npm 上的 `dsh-model-sync` 是其他维护者的无关包。升级保留 `<profile>/model-sync/` 数据目录、账本 v2 与既有模型配置。
 
 ## 一句话
 
@@ -14,13 +14,13 @@
 
 ### 1. 安装
 
-推荐在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 npm 包名 `dsh-model-sync-plugin@4.2.0`；从 npm 安装后可在插件详情页直接点「更新」。也可以粘贴 GitHub Release 的 tgz 地址：
+推荐在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 npm 包名 `dsh-model-sync-plugin@5.0.0`；从 npm 安装后可在插件详情页直接点「更新」。也可以粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.2.0/dsh-model-sync-plugin-4.2.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz
 ```
 
-宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。从 npm 安装时使用包名 `dsh-model-sync-plugin@4.2.0`。安装后按提示重启或刷新 DSH。旧 GitHub tarball 安装不会自动变为 npm 来源，需要在插件管理中移除旧安装后按新包名安装一次，数据不受影响。
+宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。从 npm 安装时使用包名 `dsh-model-sync-plugin@5.0.0`。安装后按提示重启或刷新 DSH。旧 GitHub tarball 安装不会自动变为 npm 来源，需要在插件管理中移除旧安装后按新包名安装一次，数据不受影响。
 
 仅源码检出可使用本地开发流程（`scripts/dev/` 不随发布 tarball 分发）：
 

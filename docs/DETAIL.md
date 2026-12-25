@@ -1,6 +1,6 @@
 # dsh-model-sync — details
 
-**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 4.2.0 this plugin supports **DSH 0.3.0 series (0.3.x) and DSH 0.4.0 series (0.4.x)** (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`, 0.3.0-rc.1 through <0.5.0). It is **not compatible with older kernels (DSH < 0.3.0)**; those users must stay on [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0). The npm package is **`dsh-model-sync-plugin`** (`dsh-model-sync` on npm belongs to an unrelated maintainer); installs from npm can use the Update action on the DSH plugin page.
+**Model-catalog sync, metadata calibration and chat-selector visibility.** Starting with 5.0.0 this plugin supports **DSH 0.3.0 series (0.3.x) and DSH 0.4.0 series (0.4.x)** (`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`, 0.3.0-rc.1 through <0.5.0). It is **not compatible with older kernels (DSH < 0.3.0)**; those users must stay on [v3.3.0](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/tag/v3.3.0). The npm package is **`dsh-model-sync-plugin`** (`dsh-model-sync` on npm belongs to an unrelated maintainer); installs from npm can use the Update action on the DSH plugin page.
 
 ## How it works
 
