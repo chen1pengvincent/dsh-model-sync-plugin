@@ -3,7 +3,7 @@
  * Read-only verification of a local installation.
  *
  * Usage: node scripts/dev/verify-local.mjs [--live] [--base http://127.0.0.1:PORT]
- *        [--expect dsh-model-sync@<version>] [--json]
+ *        [--expect dsh-model-sync-plugin@<version>] [--json]
  *
  * Without --base the live port is taken from $DSH_WEB_URL, or discovered by
  * probing the loopback listeners of the running Desktop app.
@@ -20,7 +20,7 @@ const arg = (name, fallback) => {
   const value = process.argv[index + 1]
   return value === undefined || value.startsWith('--') ? true : value
 }
-const expect = String(arg('expect', 'dsh-model-sync@')).replace(/^dsh-model-sync@/, '')
+const expect = String(arg('expect', 'dsh-model-sync-plugin@')).replace(/^dsh-model-sync-plugin@/, '')
 const checks = []
 const check = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail })
 const readJson = async (path) => JSON.parse(await readFile(path, 'utf8'))
@@ -32,11 +32,11 @@ try {
   console.error(`找不到 profile：${join(PROFILE_DIR, 'package.json')}（设置 DSH_HOME / DSH_PROFILE）`)
   process.exit(2)
 }
-const spec = manifest.dependencies?.['dsh-model-sync']
+const spec = manifest.dependencies?.['dsh-model-sync-plugin']
 check('profile dependency present', typeof spec === 'string', spec)
-check('bundle registered', (manifest.dsh?.profile?.bundles ?? []).includes('dsh-model-sync'))
+check('bundle registered', (manifest.dsh?.profile?.bundles ?? []).includes('dsh-model-sync-plugin'))
 try {
-  const installed = await readJson(join(PROFILE_DIR, 'node_modules', 'dsh-model-sync', 'package.json'))
+  const installed = await readJson(join(PROFILE_DIR, 'node_modules', 'dsh-model-sync-plugin', 'package.json'))
   check(`installed version ${installed.version}`, expect.length === 0 || installed.version === expect || installed.version.startsWith(`${expect}-`))
 } catch {
   check('installed package readable', false)

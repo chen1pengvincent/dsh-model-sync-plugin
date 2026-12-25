@@ -7,7 +7,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { hostRejectionReason, preflightAdditions } from '../lib/catalog/preflight.js'
-import { classifyHostError, isCatalogRefusal } from '../lib/host/errors.js'
+import {
+  classifyHostError, isCatalogRefusal, isStaleOverrideRefusal, staleOverrideRefusalMessage,
+} from '../lib/host/errors.js'
 
 const native = { byId: new Map(), protocolCount: 2 }
 const target = { provider: 'google', api: 'openai-completions', requestBaseURL: 'https://x/v1' }
@@ -65,6 +67,18 @@ test('pi-ai 1.9 refusal spellings are recognised and mapped away from 500', () =
     assert.match(mapped.publicMessage, /宿主拒绝/)
   }
   assert.equal(classifyHostError(new Error('model "x" contextWindow must be a positive integer')).status, 400)
+  assert.equal(classifyHostError(new Error('unexpected boom')), undefined)
+})
+
+test('a DSH 0.4 stale modelOverride refusal keeps the removed model id and remediation', () => {
+  const stale = new Error('modelOverrides names "removed-model", which the installed catalog does not describe')
+  assert.equal(isStaleOverrideRefusal(stale), true)
+  assert.match(staleOverrideRefusalMessage(stale), /removed-model/)
+  assert.match(staleOverrideRefusalMessage(stale), /DSH 设置/)
+  const mapped = classifyHostError(stale)
+  assert.equal(mapped.status, 409)
+  assert.match(mapped.publicMessage, /内置目录已移除模型「removed-model」/)
+  assert.match(mapped.publicMessage, /modelOverrides/)
   assert.equal(classifyHostError(new Error('unexpected boom')), undefined)
 })
 

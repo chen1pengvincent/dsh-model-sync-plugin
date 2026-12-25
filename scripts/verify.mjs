@@ -22,7 +22,7 @@ import { format, inspectFiles, inspectView, inspectVisibility, merge } from '../
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const SOURCE = resolve(HERE, '..')
-const PACKAGE = 'dsh-model-sync'
+const PACKAGE = 'dsh-model-sync-plugin'
 
 /** @param {string[]} argv */
 function parseArgs(argv) {

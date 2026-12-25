@@ -23,9 +23,9 @@ if (baselinePath.length > 0) {
 }
 const plan = []
 if (baseline !== undefined) {
-  const previous = baseline.dependencies?.['dsh-model-sync']
+  const previous = baseline.dependencies?.['dsh-model-sync-plugin']
   plan.push('快速回滚（若旧版本可在当前 DSH 安装）:')
-  plan.push('  plugin_manager action=remove_bundle target=dsh-model-sync')
+  plan.push('  plugin_manager action=remove_bundle target=dsh-model-sync-plugin')
   plan.push(`  plugin_manager action=install_bundle target=${previous ?? '(无记录)'}`)
   plan.push('  → 重启 → node scripts/dev/verify-local.mjs --live')
 }

@@ -3,22 +3,24 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-4.1.2-blue.svg)](./package.json)
-[![DSH Engine](https://img.shields.io/badge/DSH-%5E0.3.0--rc.1-0f172a.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-4.2.0-blue.svg)](./package.json)
+[![DSH Engine](https://img.shields.io/badge/DSH-0.3.x%20%7C%200.4.x-0f172a.svg)](./package.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
 
-> **版本与兼容性**　4.1.2 面向 DSH 0.3.x（`^0.3.0-rc.1`）。本次在 0.3.0-rc.4 的独立测试环境中验证安装、模型目录、显示选择和写入。测试使用本地模拟供应商，不消耗真实账户额度。
+> **版本与兼容性**　4.2.0 同时支持 DSH 0.3.x 与 0.4.x（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前）。已在 **DSH 0.4.0-alpha.1** 上使用其自带 Node 24.22.3 完成全量回归和真实宿主验证：从宿主内置目录读取 32 个 `opencode-go` 模型、写入 `modelOverrides` 临时修正、隐藏模型并从模型目录投影中移除。测试使用本地模拟供应商，不消耗真实账户额度。
+>
+> **npm 包名是 `dsh-model-sync-plugin`。** npm 上的 `dsh-model-sync` 是其他维护者的无关包，不能用于本插件。升级只更换包名与安装来源：数据目录 `<profile>/model-sync/`、HTTP 前缀 `/model-sync`、账本 v2 和既有模型配置都保留。
 >
 > **按内核选择固定版本 / Choose the release pinned to your kernel：**
 >
 > | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 > | :--- | :--- | :--- |
-> | **0.3.0-rc.1 ≤ DSH < 0.4.0**（含 RC3、RC4 与 0.3.x 稳定版） | **v4.1.2** | [dsh-model-sync-4.1.2.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.2/dsh-model-sync-4.1.2.tgz) |
+> | **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v4.2.0** | [dsh-model-sync-plugin-4.2.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.2.0/dsh-model-sync-plugin-4.2.0.tgz) |
 > | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 再安装 v4.1.2。
+> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 或更高版本再安装 v4.2.0。
 >
-> **Version compatibility / routing:** Use **v4.1.2** for `0.3.0-rc.1 <= DSH < 0.4.0` (including RC3, RC4 and stable 0.3.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases; upgrade to RC4 before installing v4.1.2.
+> **Version compatibility / routing:** Use **v4.2.0** for `0.3.0-rc.1 <= DSH < 0.5.0` (including 0.3.x, 0.4.0-alpha.1 and 0.4.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases. The npm package is **`dsh-model-sync-plugin`**; `dsh-model-sync` on npm belongs to an unrelated maintainer.
 
 ---
 
@@ -108,19 +110,39 @@
 
 ## 🚀 安装与快速上手
 
-### 安装方式（DSH 0.3.x）
+### 安装方式（DSH 0.3.x / 0.4.x）
 
-4.1.x 只支持 **0.3.0-rc.1 ≤ DSH < 0.4.0**（`engines.dsh: ^0.3.0-rc.1`）；旧 0.2.x 内核请按上表使用 v3.3.0 固定安装包。安装使用 DSH 自带的插件管理，**不再使用 `link:` 链接安装，也不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`**（0.3.0 不读后者）。
+4.2.0 同时支持 **0.3.0-rc.1 ≤ DSH < 0.5.0**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`）；旧 0.2.x 内核请按上表使用 v3.3.0 固定安装包。安装使用 DSH 自带的插件管理，不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`。
 
-#### 方式一：插件管理安装（推荐）
+#### 方式一：npm 注册表与 DSH 插件页一键更新（推荐）
+
+在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入包名：
+
+```
+dsh-model-sync-plugin@4.2.0
+```
+
+首次安装也可只填 `dsh-model-sync-plugin`。**不要输入 `dsh-model-sync`**（npm 上同名包属于其他维护者）。从 npm 安装后，插件详情页会检查 npm 上的新版本并直接提供 **「更新」** 按钮：以后发布新版本时，在 DSH 里点一下即可，不需要另开对话、下载 tgz 或手工替换文件。
+
+非 desktop 的自建 profile 也可用 CLI：
+
+```bash
+dsh plugin --profile accept add dsh-model-sync-plugin@4.2.0
+```
+
+**从旧版（GitHub tarball 安装的 4.1.2 及更早版本）升级**：旧安装源不会被宿主自动改成 npm。请在 DSH 插件管理中移除旧的 `dsh-model-sync` 安装，再按上面安装 `dsh-model-sync-plugin@4.2.0`；数据目录、账本和模型配置保留。之后即可使用插件页一键更新。
+
+#### 方式二：GitHub Release tarball（手动安装）
 
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1.2/dsh-model-sync-4.1.2.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.2.0/dsh-model-sync-plugin-4.2.0.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
+
+> GitHub tarball / Git / 本地目录安装不属于 npm 注册表来源，DSH 插件页不会为它们显示版本更新列表；若希望以后在插件页一键更新，请改用上面的 npm 安装方式。
 
 #### 旧内核安装（0.2.2-rc.1 ≤ DSH < 0.3.0-0）
 
@@ -130,7 +152,7 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v4.1
 https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
 ```
 
-#### 方式二：源码/本地开发安装（仅源码仓库）
+#### 方式三：源码/本地开发安装（仅源码仓库）
 
 以下命令仅在检出本仓库时可用（`scripts/dev/` 不随发布 tarball 分发），并默认面向 macOS 上安装的 DSH Desktop 应用（其他平台请先设置 `DSH_APP` 等环境变量）。
 
@@ -139,8 +161,8 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3
 node scripts/dev/pack.mjs
 
 # 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
-plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-4.1.2-local.<stamp>.tgz
-#    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-plugin-4.2.0-local.<stamp>.tgz
+#    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync-plugin
 
 # 3. 重启 DSH 后核对
 node scripts/dev/verify-local.mjs --live

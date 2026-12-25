@@ -23,16 +23,16 @@ let manifest = {}
 try {
   manifest = JSON.parse(await readFile(`${PROFILE_DIR}/package.json`, 'utf8'))
 } catch { /* profile missing: the tool call will explain */ }
-const saved = manifest.dependencies?.['dsh-model-sync']
+const saved = manifest.dependencies?.['dsh-model-sync-plugin']
 const current = saved === `file:${tarball}`
 const calls = []
-if (current) calls.push('plugin_manager action=remove_bundle target=dsh-model-sync')
+if (current) calls.push('plugin_manager action=remove_bundle target=dsh-model-sync-plugin')
 calls.push(`plugin_manager action=install_bundle target=${tarball}`)
 if (arg('json', false) === true) console.log(JSON.stringify({ saved, retryRequiresRemove: current, calls }, null, 2))
 else {
   console.log('按顺序执行（root agent 工具调用）:')
   for (const call of calls) console.log(`  ${call}`)
-  console.log('期望: {"application":"restart-required"|"applied","bundle":"dsh-model-sync"}')
+  console.log('期望: {"application":"restart-required"|"applied","bundle":"dsh-model-sync-plugin"}')
   if (current) console.log('说明: 该 tarball 已是保存的依赖（重试场景），HMR 会拒绝重复安装，需先 remove_bundle。')
   console.log('未安装前先运行 snapshot-profile.mjs；安装后重启应用再运行 verify-local.mjs --live。')
 }

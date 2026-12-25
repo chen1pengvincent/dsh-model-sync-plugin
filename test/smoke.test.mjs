@@ -122,7 +122,7 @@ function fakeResponse() {
 }
 
 test('the host half activates and answers GET view', async () => {
-  assert.equal(entry.name, 'dsh-model-sync', 'the exported name must match the package the loader keyed by')
+  assert.equal(entry.name, 'dsh-model-sync-plugin', 'the exported name must match the package the loader keyed by')
   assert.deepEqual(entry.inject, ['settings'])
 
   const dir = await mkdtemp(join(tmpdir(), 'model-sync-smoke-'))

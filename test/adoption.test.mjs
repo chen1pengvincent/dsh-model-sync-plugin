@@ -388,6 +388,24 @@ test('overrideField writes modelOverrides, preserves user fields and retires whe
   }
 })
 
+test('a plugin-owned override for a model removed from the DSH 0.4 catalog is retired instead of blocking later writes', async () => {
+  const { controller, document, writes, dir } = await controllerFor()
+  try {
+    await controller.overrideField({ provider: 'opencode-go', id: FLASH, field: 'name', value: 'DeepSeek V4.1 Flash 1214' })
+    assert.equal(document[PIAI].providers['opencode-go'].modelOverrides[FLASH].name, 'DeepSeek V4.1 Flash 1214')
+    const before = writes.length
+    // pi-ai 1.11 removes FLASH from the installed catalog while other models remain.
+    controller.nativeCatalog = async () => [{ ...structuredClone(NATIVE_FLASH), id: 'still-installed-model' }]
+    const result = await controller.reconcileAdoptions({ reason: 'test' })
+    assert.equal(result.retiredOverrides, 1)
+    assert.equal(document[PIAI].providers['opencode-go'].modelOverrides, undefined)
+    assert.equal(controller.store.data.adoptions.overrides?.['opencode-go'], undefined)
+    assert.equal(writes.length, before + 1, 'the invalid stale override is removed from the host settings')
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('overrideField rejects routes with explicit models and models absent from the installed catalog', async () => {
   const explicit = await controllerFor({ opencodeProfile: { models: [{ id: FLASH, name: 'Pinned' }] } })
   try {

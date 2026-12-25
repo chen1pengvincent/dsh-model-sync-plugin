@@ -19,7 +19,20 @@ function compare(left, right) {
   if (left.pre === right.pre) return 0
   if (left.pre === '') return 1
   if (right.pre === '') return -1
-  return left.pre.localeCompare(right.pre)
+  const a = left.pre.split('.')
+  const b = right.pre.split('.')
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    if (a[index] === undefined) return -1
+    if (b[index] === undefined) return 1
+    if (a[index] === b[index]) continue
+    const leftNumeric = /^\d+$/.test(a[index])
+    const rightNumeric = /^\d+$/.test(b[index])
+    if (leftNumeric && rightNumeric) return Number(a[index]) - Number(b[index])
+    if (leftNumeric) return -1
+    if (rightNumeric) return 1
+    return a[index] < b[index] ? -1 : 1
+  }
+  return 0
 }
 
 function one(range, version) {
@@ -53,10 +66,20 @@ function one(range, version) {
   return exact !== undefined && compare(parsed, exact) === 0
 }
 
-/** Does `version` satisfy the space-separated `range`? */
+/**
+ * Does `version` satisfy the `||`-separated `range`? Each alternative is a
+ * space-separated conjunction, so both `^0.3.0-rc.1 || ^0.4.0-alpha.1` and
+ * `>=0.3.0-rc.1 <0.4.0-0` keep the exact meaning used by the plugin runtime.
+ */
 export function satisfies(version, range) {
   if (typeof range !== 'string' || range.trim().length === 0) return false
-  return range.trim().split(/\s+/).every((part) => one(part, version))
+  return range.split('||').some((alternative) => {
+    const terms = alternative.trim().split(/\s+/).filter(Boolean)
+    // DSH 0.4 evaluates engines.dsh with semver's includePrerelease option,
+    // so range bounds such as `>=0.3.0 <0.4.0` also admit a prerelease of the
+    // upper tuple and caret ranges admit later prereleases. Mirror that here.
+    return terms.length > 0 && terms.every((part) => one(part, version))
+  })
 }
 
 export { compare, parse }

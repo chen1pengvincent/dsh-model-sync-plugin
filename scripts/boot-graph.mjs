@@ -28,7 +28,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { asarModules } from './asar.mjs'
 
-const PACKAGE = 'dsh-model-sync'
+const PACKAGE = 'dsh-model-sync-plugin'
 
 /** @param {string} name */
 function arg(name, fallback) {

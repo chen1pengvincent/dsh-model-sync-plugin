@@ -24,7 +24,7 @@ import { promisify } from 'node:util'
 
 const run = promisify(execFile)
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PACKAGE = 'dsh-model-sync'
+const PACKAGE = 'dsh-model-sync-plugin'
 
 /** A profile shaped exactly like the one `scripts/dev/install-local.mjs` leaves. */
 function manifest(options = {}) {
