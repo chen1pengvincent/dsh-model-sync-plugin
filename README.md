@@ -1,4 +1,4 @@
-# dsh-model-sync (`dsh-model-sync-plugin`)
+# dsh-model-sync-plugin
 
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
@@ -18,9 +18,33 @@
 > | **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v5.0.0** | [dsh-model-sync-plugin-5.0.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz) |
 > | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装必须使用表中的**固定 tgz 地址**。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x/5.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 或更高版本再安装 v5.0.0。
+> 手动安装 tarball 时使用表中的**固定 tgz 地址**（DSH 0.3.x / 0.4.x 优先推荐上方 npm 安装）。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x/5.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 或更高版本再安装 v5.0.0。
 >
-> **Version compatibility / routing:** Use **v5.0.0** for `0.3.0-rc.1 <= DSH < 0.5.0` (including 0.3.x, 0.4.0-alpha.1 and 0.4.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Always use the pinned tarball for your kernel. GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases. The npm package is **`dsh-model-sync-plugin`**; `dsh-model-sync` on npm belongs to an unrelated maintainer.
+> **Version compatibility / routing:** Use **v5.0.0** for `0.3.0-rc.1 <= DSH < 0.5.0` (including 0.3.x, 0.4.0-alpha.1 and 0.4.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. For manual tarball installs, always use the pinned tarball URL below (npm install is recommended for DSH 0.3.x/0.4.x). GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases. The npm package is **`dsh-model-sync-plugin`**; `dsh-model-sync` on npm belongs to an unrelated maintainer.
+
+---
+
+## 安装 / Install
+
+**推荐：npm 安装（支持 DSH 0.3.x 与 0.4.x，可在 DSH 插件详情页一键更新）。** 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 `dsh-model-sync-plugin@5.0.0`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
+
+```bash
+dsh plugin --profile accept add dsh-model-sync-plugin@5.0.0
+```
+
+**手动安装 tarball（备选）**：在 **插件（Plugins）→ 添加插件** 粘贴固定地址，或使用 CLI：
+
+```bash
+dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz
+```
+
+**旧 0.2.x 内核（0.2.2-rc.1 ≤ DSH < 0.3.0-0）**：使用 **v3.3.0** 固定安装包，不要安装 4.x / 5.x：
+
+```bash
+dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
+```
+
+从旧包名 `dsh-model-sync` 或旧 tarball 升级：请在 DSH 插件管理中先移除旧条目，再按上方 npm 命令安装一次（数据目录、账本和模型配置保留）。
 
 ---
 
@@ -40,13 +64,13 @@
   内置**本机回环协议转换网关**（`127.0.0.1`），在本地自动完成协议适配与模型参数注入。
 
 > **🤖 Keywords for AI Agent Discovery (`plugin_market` / Search)**  
-> `dsh-model-sync`, `model catalog sync`, `update model list`, `hide models in selector`, `filter model dropdown`, `contextWindow`, `maxTokens`, `reasoningEfforts`, `multimodal input`, `models.dev`, `system proxy routing`, `local protocol gateway`, `模型同步`, `模型管理`, `更新模型列表`, `隐藏下拉框模型`, `上下文窗口配置`, `系统代理分流`, `协议转换网关`.
+> `dsh-model-sync-plugin`, `dsh-model-sync`, `model catalog sync`, `update model list`, `hide models in selector`, `filter model dropdown`, `contextWindow`, `maxTokens`, `reasoningEfforts`, `multimodal input`, `models.dev`, `system proxy routing`, `local protocol gateway`, `模型同步`, `模型管理`, `更新模型列表`, `隐藏下拉框模型`, `上下文窗口配置`, `系统代理分流`, `协议转换网关`.
 
 ---
 
 ## 💡 它解决什么痛点？（小白也能看懂的对比）
 
-| 常见痛点 | 没有插件时的传统做法 | 安装 `dsh-model-sync` 后的体验 |
+| 常见痛点 | 没有插件时的传统做法 | 安装 `dsh-model-sync-plugin` 后的体验 |
 | :--- | :--- | :--- |
 | **新模型上线慢** | 手动去官网翻 API 文档、复制一长串模型 ID、手改配置文件，改错一个标点就报错 | 点击 **「检查更新」**（或每天定时自动检查），新模型自动出现在列表中，按需启用 |
 | **下拉菜单太臃肿** | 一个厂商动辄三四十个历史快照模型，全挤在聊天选择框里，找常用模型像大海捞针 | 在 **「模型管理」** 里像列购物清单一样打勾——只把你常用的主力模型留在对话下拉框 |
@@ -250,7 +274,7 @@ export ELECTRON_RUN_AS_NODE=1
 
 ## 🌐 English Summary
 
-**`dsh-model-sync`** keeps your configured DeepSeek Harness (DSH) model providers in sync with their upstream model catalogs while giving you full control over selector visibility and model metadata:
+**`dsh-model-sync-plugin`** keeps your configured DeepSeek Harness (DSH) model providers in sync with their upstream model catalogs while giving you full control over selector visibility and model metadata:
 
 - **Pain-free Model Discovery**: Polls `/models` across OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot Kimi, xAI Grok, Qwen, Zhipu, MiniMax, OpenCode, and Ollama without ever adding unauthorized `providers.*` keys.
 - **Clean Chat Model Selector**: Check or uncheck models per provider to keep your chat model dropdown clean and focused.
