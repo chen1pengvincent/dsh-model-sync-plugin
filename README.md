@@ -5,7 +5,7 @@
 
 [![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.3.x%20%7C%200.4.x-0f172a.svg)](./package.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](./LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-green.svg)](./LICENSE)
 
 > **版本与兼容性**　5.0.0 同时支持 DSH 0.3.x 与 0.4.x（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前）。已在 **DSH 0.4.0-alpha.1** 上使用其自带 Node 24.22.3 完成全量回归和真实宿主验证：从宿主内置目录读取 32 个 `opencode-go` 模型、写入 `modelOverrides` 临时修正、隐藏模型并从模型目录投影中移除。测试使用本地模拟供应商，不消耗真实账户额度。
 >
