@@ -4,7 +4,7 @@
 
 ## How it works
 
-1. **Model selection** controls visibility for installed models. At least one model must remain visible on a DeepSeek account. Proxy controls and connection diagnostics live on this tab.
+1. **Model selection** controls visibility for installed models. At least one model must remain visible on a DeepSeek account. Hiding filters only the chat menu's `groups` and `routableProviders`; `default`, `failures`, `auxiliarySlots` and `auxiliaryAutomatic` are preserved verbatim. A hidden model remains available and can still be chosen as the default or by auxiliary Automatic, which resolves against the unfiltered adapter listing. Proxy controls and connection diagnostics live on this tab.
 2. **Model management** edits individual fields, compares upstream, DSH and exact models.dev evidence and shows manual locks separately. Choose at least one input type from text and image.
 3. **Temporary adoption** requires confirmation and uses a dedicated route with a same-origin URL and a reference to existing credentials. New models start hidden. Saving never calls a model. An optional test can spend quota.
 4. **History** tracks checks, adoptions, edits, reversions and visibility. Filter by provider to see the outcome of each bulk update. Locked fields can be kept, updated once or switched back to automatic updates.

@@ -73,6 +73,8 @@ for (const method of ['applyUpstream', 'runScheduledCheck']) {
     assert.equal(sync.updated, 2)
     assert.deepEqual(row.models, [{ id: flash.id, name: 'Flash', maxTokens: 9999 }])
     const [model] = controller.store.data.checks.example.catalog
+    assert.equal(model.baseURL, undefined)
+    assert.equal(model.connectionKeys.length, 2)
     const target = { api, provider: 'example', configuredBaseURL: baseURL, baseURL }
     assert.equal(upstreamMatchesRoute(model, { ...target, api: 'anthropic-messages' }), false)
     assert.equal(upstreamMatchesRoute(model, { ...target, api: 'anthropic-messages', configuredBaseURL: baseURL + '/messages' }), true)
@@ -102,6 +104,45 @@ test('rejected addresses are absent from both catalog and ledger and cannot trig
     assert.equal(state.probes, 0)
     assert.equal(state.revision, 0)
   }
+})
+
+test('endpoint-family API names from OpenCode resolve to supported protocols', () => {
+  const [openai, gemini, claude, responses, unsupported] = readListing({ data: [
+    { id: 'chat', type: 'chat', api: { 'chat-completions': { base_url: 'https://opencode.ai/inference/v1' } } },
+    { id: 'gemini', type: 'chat', api: { 'generate-content': { base_url: 'https://opencode.ai/inference/google/v1beta' } } },
+    { id: 'claude', type: 'chat', api: { messages: { base_url: 'https://opencode.ai/inference/anthropic/v1' } } },
+    { id: 'responses', type: 'chat', api: { responses: { base_url: 'https://opencode.ai/inference/openai/v1' } } },
+    { id: 'interactions-only', type: 'chat', api: { interactions: { base_url: 'https://opencode.ai/inference/v1' } } },
+  ] })
+  assert.equal(openai.connectionRejected, undefined)
+  assert.equal(openai.api, 'openai-completions')
+  assert.equal(openai.baseURL, 'https://opencode.ai/inference/v1')
+  assert.equal(gemini.connectionRejected, undefined)
+  assert.equal(gemini.api, 'google-generative-ai')
+  assert.equal(claude.connectionRejected, undefined)
+  assert.equal(claude.api, 'anthropic-messages')
+  assert.equal(claude.baseURL, 'https://opencode.ai/inference/anthropic')
+  assert.equal(responses.connectionRejected, undefined)
+  assert.equal(responses.api, 'openai-responses')
+  assert.equal(unsupported.connectionRejected, true)
+  const claudeTarget = {
+    provider: 'opencode', api: 'anthropic-messages',
+    configuredBaseURL: 'https://opencode.ai/inference/anthropic',
+    baseURL: 'https://opencode.ai/inference/anthropic',
+  }
+  assert.equal(upstreamMatchesRoute(claude, claudeTarget), true)
+  const suggestion = suggestionForCandidate({ target: claudeTarget, model: claude, nativeModels: [] })
+  assert.equal(suggestion.api, 'anthropic-messages')
+  assert.equal(suggestion.baseURL, 'https://opencode.ai/inference/anthropic')
+})
+
+test('non-chat realtime and decision entries are never offered as chat models', () => {
+  const models = readListing({ data: [
+    { id: 'realtime-model', type: 'realtime', api: { responses: { base_url: 'https://gateway.example/v1' } } },
+    { id: 'decision-model', type: 'decision', capabilities: { chat: true }, api: { 'chat-completions': { base_url: 'https://gateway.example/v1' } } },
+    { id: 'chat-model', type: 'chat', api: { 'chat-completions': { base_url: 'https://gateway.example/v1' } } },
+  ] })
+  assert.deepEqual(models.map((model) => model.id), ['chat-model'])
 })
 
 test('DeepSeek reports duplicate IDs and never treats the text default as a listing declaration', async (t) => {

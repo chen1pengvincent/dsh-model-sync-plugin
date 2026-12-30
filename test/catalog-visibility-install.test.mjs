@@ -33,6 +33,15 @@ function catalogValue() {
     routableProviders: ['alpha'],
     groups: [{ id: 'alpha', name: 'Alpha', models: [{ id: 'a1', name: 'A1' }, { id: 'a2', name: 'A2' }] }],
     failures: [],
+    auxiliarySlots: [
+      {
+        id: 'session-title',
+        label: 'Session title',
+        defaultModel: { provider: 'alpha', model: 'a2' },
+        defaultEffort: 'medium',
+      },
+    ],
+    auxiliaryAutomatic: { provider: 'alpha', model: 'a2' },
   }
 }
 
@@ -134,8 +143,17 @@ test('the caller still gets every catalog field after the projection', { skip },
   })
   try {
     const shown = await caller().catalog()
-    assert.deepEqual(Object.keys(shown).sort(), ['default', 'failures', 'groups', 'routableProviders'])
+    assert.deepEqual(Object.keys(shown).sort(), [
+      'auxiliaryAutomatic',
+      'auxiliarySlots',
+      'default',
+      'failures',
+      'groups',
+      'routableProviders',
+    ])
     assert.deepEqual(shown.routableProviders, ['alpha'])
+    assert.deepEqual(shown.auxiliaryAutomatic, { provider: 'alpha', model: 'a2' })
+    assert.deepEqual(shown.auxiliarySlots, catalogValue().auxiliarySlots)
   } finally {
     handle.dispose()
   }

@@ -1,3 +1,12 @@
+## 5.0.1 — 2026-12-30
+
+**兼容性修订与 OpenCode 目录修复（不改变界面、数据目录、账本 v2 与 `/model-sync` 接口）：**
+
+- **DSH 0.4.0-rc.2 适配核对**：继续支持 DSH 0.3.x 与 0.4.x（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`），并在 0.4.0-rc.2 上通过宿主契约预检（`models/catalog → modelController`、选择器刷新事件）。逐项核对 0.4 升级项：pi-ai 1.11 精简目录后的过期 `modelOverrides` 自动撤销继续有效；`cordis-event-options` 监听已使用对象写法；`auxiliary-models` 的 `auxiliarySlots`/`auxiliaryAutomatic` 保持原样透传（隐藏只过滤对话选择器；辅助模型解析读取未过滤的目录，改写预览会与实际执行不符，新增测试锁定该语义）；`/model-sync` 路由鉴权显式声明。
+- **OpenCode / OpenCode Go 上游目录修复**：识别 `chat-completions`、`responses`、`messages`、`generate-content` 等 API 键并映射到对应调用协议；模型声明多个 API 键且能核对调用地址时保留地址与连接键用于配对。此前这些模型会被误标为「上游模型的调用地址或协议无法核对」，导致 OpenCode 目录全部不可用；修复后实测 OpenCode 37 个聊天模型、OpenCode Go 34 个聊天模型可读（2026-12-30 抓取，数量随上游调整）。同时把 Anthropic Messages 的 listing 地址（`.../anthropic/v1`）归一化为 SDK 期望的 `.../anthropic`，避免临时接入后请求 `/v1/v1/messages`；非聊天的 `realtime`/`decision` 类型不再进入聊天目录。
+- **路由鉴权**：`/model-sync` 显式声明 `auth: 'required'`（该字段自 DSH 0.2.3-alpha.1 引入，默认即 required；本插件 engines 下界 0.3.0-rc.1 起完整支持），测试断言注册参数。未带宿主鉴权的直接请求仍由宿主返回 401；面板自身的 Origin/Host 守卫不变。
+- **文档与发布**：README、升级说明与详情页更新到 5.0.1，并写明内核版本对应关系：DSH 0.2.x 使用 v3.3.0，DSH 0.3.x/0.4.x 使用 v5.0.1。GitHub Release `v5.0.1` 提供 npm 包内容一致的固定 tgz；npm 上的 5.0.1 由维护者单独发布，若 npm 尚未列出该版本，请使用固定 tgz。
+
 ## 5.0.0 — 2026-12-25
 
 **新大版本，适用于 DSH 0.4.x（重点验证 0.4.0-alpha.1），并继续兼容 DSH 0.3.x**：`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`。DSH 0.2.x 及更早内核继续使用 v3.3.0。

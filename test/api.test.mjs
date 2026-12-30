@@ -47,6 +47,7 @@ function mount(controller) {
   registerApi(webServer, controller)
   assert.equal(registered.kind, 'prefix')
   assert.equal(registered.path, '/model-sync')
+  assert.equal(registered.auth, 'required')
 
   return async function request(method, url, body, headers) {
     const request_ = Object.assign(

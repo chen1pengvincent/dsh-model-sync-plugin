@@ -3,11 +3,11 @@
 **DeepSeek Harness (DSH) 模型目录自动同步、参数校准与下拉框显示管理插件。**  
 *Auto-discover upstream LLM catalogs, calibrate model metadata (`contextWindow`, `maxTokens`, multimodal inputs, reasoning efforts), and curate which models appear in your DSH chat selector.*
 
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](./package.json)
+[![Version](https://img.shields.io/badge/version-5.0.1-blue.svg)](./package.json)
 [![DSH Engine](https://img.shields.io/badge/DSH-0.3.x%20%7C%200.4.x-0f172a.svg)](./package.json)
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-green.svg)](./LICENSE)
 
-> **版本与兼容性**　5.0.0 同时支持 DSH 0.3.x 与 0.4.x（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前）。已在 **DSH 0.4.0-alpha.1** 上使用其自带 Node 24.22.3 完成全量回归和真实宿主验证：从宿主内置目录读取 32 个 `opencode-go` 模型、写入 `modelOverrides` 临时修正、隐藏模型并从模型目录投影中移除。测试使用本地模拟供应商，不消耗真实账户额度。
+> **版本与兼容性**　5.0.1 同时支持 DSH 0.3.x 与 0.4.x（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`，0.3.0-rc.1 起、0.5.0 之前）。5.0.0 已在 **DSH 0.4.0-alpha.1** 上使用其自带 Node 24.22.3 完成全量回归和真实宿主验证：从宿主内置目录读取 32 个 `opencode-go` 模型、写入 `modelOverrides` 临时修正、隐藏模型并从模型目录投影中移除；5.0.1 继承该兼容性，并在 **DSH 0.4.0-rc.2** 上通过宿主契约预检（`engines.dsh`、`models/catalog → modelController`、选择器刷新事件）。5.0.1 修复了 OpenCode / OpenCode Go 上游目录中 `chat-completions`、`responses`、`messages`、`generate-content` 等 API 键被误判为不可核对协议的问题，并把 `anthropic-messages` 的镜像地址归一化到 SDK 期望的根地址；插件路由显式声明必需的鉴权。测试使用本地模拟供应商，不消耗真实账户额度。
 >
 > **npm 包名是 `dsh-model-sync-plugin`。** npm 上的 `dsh-model-sync` 是其他维护者的无关包，不能用于本插件。升级只更换包名与安装来源：数据目录 `<profile>/model-sync/`、HTTP 前缀 `/model-sync`、账本 v2 和既有模型配置都保留。
 >
@@ -15,28 +15,30 @@
 >
 > | DSH 内核 / Kernel | 插件版本 / Plugin | 固定安装包 / Pinned tarball |
 > | :--- | :--- | :--- |
-> | **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v5.0.0** | [dsh-model-sync-plugin-5.0.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz) |
+> | **0.3.0-rc.1 ≤ DSH < 0.5.0**（含 0.3.x、0.4.0-alpha.1 与 0.4.x） | **v5.0.1** | [dsh-model-sync-plugin-5.0.1.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.1/dsh-model-sync-plugin-5.0.1.tgz) |
 > | **0.2.2-rc.1 ≤ DSH < 0.3.0-0**（旧 0.2.x 内核） | **v3.3.0** | [dsh-model-sync-3.3.0.tgz](https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz) |
 >
-> 手动安装 tarball 时使用表中的**固定 tgz 地址**（DSH 0.3.x / 0.4.x 优先推荐上方 npm 安装）。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x/5.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 或更高版本再安装 v5.0.0。
+> 手动安装 tarball 时使用表中的**固定 tgz 地址**（DSH 0.3.x / 0.4.x 也可通过 npm 安装 `dsh-model-sync-plugin@5.0.1`；若 npm 尚未显示 5.0.1，请使用表中的固定 tgz）。GitHub `releases/latest`、`main` 和无版本 Git 地址不会按 DSH 内核自动选择插件版本；旧内核不要使用这些入口安装 4.x/5.x。两个版本的发布包都带有上述 `engines.dsh` 边界，选错版本时由 DSH 拒绝安装或启用。**DSH 0.3.0-rc.0 不在两个版本的支持范围内**，请先升级到 RC4 或更高版本再安装 v5.0.1。
 >
-> **Version compatibility / routing:** Use **v5.0.0** for `0.3.0-rc.1 <= DSH < 0.5.0` (including 0.3.x, 0.4.0-alpha.1 and 0.4.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. For manual tarball installs, always use the pinned tarball URL below (npm install is recommended for DSH 0.3.x/0.4.x). GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases. The npm package is **`dsh-model-sync-plugin`**; `dsh-model-sync` on npm belongs to an unrelated maintainer.
+> **Version compatibility / routing:** Use **v5.0.1** for `0.3.0-rc.1 <= DSH < 0.5.0` (including 0.3.x, 0.4.0-alpha.1 and 0.4.x) and **v3.3.0** for `0.2.2-rc.1 <= DSH < 0.3.0-0`. Version 5.0.0 was verified on DSH 0.4.0-alpha.1's real host; version 5.0.1 carries that base forward and was verified against DSH 0.4.0-rc.2's host contract. For manual tarball installs, always use the pinned tarball URL below (the same version is also available from npm as `dsh-model-sync-plugin@5.0.1`; use the pinned tarball if npm does not serve 5.0.1 yet). GitHub Latest, `main`, and unversioned Git specs do not perform kernel-aware version selection; DSH enforces each package's `engines.dsh` at installation and activation. DSH 0.3.0-rc.0 is unsupported by both releases. The npm package is **`dsh-model-sync-plugin`**; `dsh-model-sync` on npm belongs to an unrelated maintainer.
 
 ---
 
 ## 安装 / Install
 
-**推荐：npm 安装（支持 DSH 0.3.x 与 0.4.x，可在 DSH 插件详情页一键更新）。** 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 `dsh-model-sync-plugin@5.0.0`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
+**固定 tarball 安装（v5.0.1 当前可用）**：在 **插件（Plugins）→ 添加插件** 粘贴固定地址，或使用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-model-sync-plugin@5.0.0
+dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.1/dsh-model-sync-plugin-5.0.1.tgz
 ```
 
-**手动安装 tarball（备选）**：在 **插件（Plugins）→ 添加插件** 粘贴固定地址，或使用 CLI：
+**npm 注册表（npm 发布 5.0.1 后可安装并可在 DSH 插件详情页一键更新）**：在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 `dsh-model-sync-plugin@5.0.1`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
 
 ```bash
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz
+dsh plugin --profile accept add dsh-model-sync-plugin@5.0.1
 ```
+
+若 npm 上的 `dsh-model-sync-plugin` 最新版仍是 5.0.0，请先使用上面的固定 tarball。npm 5.0.1 发布后，在 DSH 插件详情页即可一键更新。
 
 **旧 0.2.x 内核（0.2.2-rc.1 ≤ DSH < 0.3.0-0）**：使用 **v3.3.0** 固定安装包，不要安装 4.x / 5.x：
 
@@ -44,7 +46,7 @@ dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sy
 dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
 ```
 
-从旧包名 `dsh-model-sync` 或旧 tarball 升级：请在 DSH 插件管理中先移除旧条目，再按上方 npm 命令安装一次（数据目录、账本和模型配置保留）。
+从旧包名 `dsh-model-sync` 或旧 tarball 升级：请在 DSH 插件管理中先移除旧条目，再按上方固定 tarball 或 npm 方式安装一次（数据目录、账本和模型配置保留）。
 
 ---
 
@@ -86,7 +88,7 @@ dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sy
 
 ### 1. 模型选择
 
-展开供应商，在按厂商分组的双列卡片中勾选已接入的模型。搜索、已显示及未显示筛选只影响当前视图。保存只改变对话菜单中的可见性。
+展开供应商，在按厂商分组的双列卡片中勾选已接入的模型。搜索、已显示及未显示筛选只影响当前视图。保存只改变对话菜单中的可见性：隐藏只过滤 `groups` 与 `routableProviders`；`default`、`failures`、`auxiliarySlots` 与 `auxiliaryAutomatic` 原样保留。隐藏模型仍可被默认选择或辅助模型 Automatic 选中，因为辅助模型实际解析读取的是未过滤的适配器目录。
 
 ![按厂商分组的模型选择](./docs/ui-manage.jpg)
 
@@ -136,14 +138,16 @@ dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sy
 
 ### 安装方式（DSH 0.3.x / 0.4.x）
 
-5.0.0 同时支持 **0.3.0-rc.1 ≤ DSH < 0.5.0**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`）；旧 0.2.x 内核请按上表使用 v3.3.0 固定安装包。安装使用 DSH 自带的插件管理，不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`。
+5.0.1 同时支持 **0.3.0-rc.1 ≤ DSH < 0.5.0**（`engines.dsh: ^0.3.0-rc.1 || ^0.4.0-alpha.1`）；旧 0.2.x 内核请按上表使用 v3.3.0 固定安装包。安装使用 DSH 自带的插件管理，不再写 `pnpm.overrides` / `dsh.desktop.generationProjection`。
 
-#### 方式一：npm 注册表与 DSH 插件页一键更新（推荐）
+> **npm 发布状态**：v5.0.1 的 GitHub 固定 tarball 已发布；npm 上的 `dsh-model-sync-plugin@5.0.1` 由维护者另行发布。如果 `npm view dsh-model-sync-plugin version` 仍是 5.0.0，请直接使用下面的方式二（固定 tarball）。npm 5.0.1 可用后，方式一仍可在 DSH 插件页一键更新。
+
+#### 方式一：npm 注册表与 DSH 插件页一键更新（5.0.1 在 npm 发布后推荐）
 
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入包名：
 
 ```
-dsh-model-sync-plugin@5.0.0
+dsh-model-sync-plugin@5.0.1
 ```
 
 首次安装也可只填 `dsh-model-sync-plugin`。**不要输入 `dsh-model-sync`**（npm 上同名包属于其他维护者）。从 npm 安装后，插件详情页会检查 npm 上的新版本并直接提供 **「更新」** 按钮：以后发布新版本时，在 DSH 里点一下即可，不需要另开对话、下载 tgz 或手工替换文件。
@@ -151,22 +155,22 @@ dsh-model-sync-plugin@5.0.0
 非 desktop 的自建 profile 也可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-model-sync-plugin@5.0.0
+dsh plugin --profile accept add dsh-model-sync-plugin@5.0.1
 ```
 
-**从旧版（GitHub tarball 安装的 4.x 及更早版本）升级**：旧安装源不会被宿主自动改成 npm。请在 DSH 插件管理中移除旧的 `dsh-model-sync` 安装，再按上面安装 `dsh-model-sync-plugin@5.0.0`；数据目录、账本和模型配置保留。之后即可使用插件页一键更新。
+**从旧版（GitHub tarball 安装的 4.x 及更早版本）升级**：旧安装源不会被宿主自动改成 npm。请在 DSH 插件管理中移除旧的 `dsh-model-sync` 安装，再按上面或方式二安装 `dsh-model-sync-plugin@5.0.1`；数据目录、账本和模型配置保留。之后即可使用插件页一键更新。
 
 #### 方式二：GitHub Release tarball（手动安装）
 
 在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，粘贴 GitHub Release 的 tgz 地址：
 
 ```
-https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.0/dsh-model-sync-plugin-5.0.0.tgz
+https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.1/dsh-model-sync-plugin-5.0.1.tgz
 ```
 
 宿主工具等价调用：`plugin_manager action=install_bundle target=<上面的 tgz 地址>`。安装后按提示重启或刷新 DSH，使 Host 与客户端代码生效。
 
-> GitHub tarball / Git / 本地目录安装不属于 npm 注册表来源，DSH 插件页不会为它们显示版本更新列表；若希望以后在插件页一键更新，请改用上面的 npm 安装方式。
+> GitHub tarball / Git / 本地目录安装不属于 npm 注册表来源，DSH 插件页不会为它们显示版本更新列表；若希望以后在插件页一键更新，请在 npm 5.0.1 发布后改用上面的 npm 安装方式。
 
 #### 旧内核安装（0.2.2-rc.1 ≤ DSH < 0.3.0-0）
 
@@ -185,7 +189,7 @@ https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3
 node scripts/dev/pack.mjs
 
 # 2. 由 root agent / 宿主执行工具调用（脚本只打印，不改 profile）
-plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-plugin-5.0.0-local.<stamp>.tgz
+plugin_manager action=install_bundle target=/abs/path/.local-builds/tgz/dsh-model-sync-plugin-5.0.1-local.<stamp>.tgz
 #    重试同一 tarball 时先：plugin_manager action=remove_bundle target=dsh-model-sync-plugin
 
 # 3. 重启 DSH 后核对

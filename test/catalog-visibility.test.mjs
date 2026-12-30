@@ -71,6 +71,27 @@ test('default and failures are preserved verbatim, including a hidden default', 
   assert.deepEqual(shown.groups.map((group) => group.id), ['beta'])
 })
 
+test('auxiliary metadata is preserved verbatim when Automatic names a hidden model', () => {
+  const slots = [
+    {
+      id: 'session-title',
+      label: 'Session title',
+      defaultModel: { provider: 'alpha', model: 'a-1' },
+      defaultEffort: 'medium',
+    },
+  ]
+  // DSH 0.4 resolves auxiliary work from the unfiltered registry and the
+  // adapter listing. Rewriting the preview here would make the settings page
+  // disagree with what Automatic actually runs.
+  for (const automatic of [{ provider: 'alpha', model: 'a-1' }, 'primary', null]) {
+    const input = catalog({ auxiliarySlots: slots, auxiliaryAutomatic: automatic })
+    const shown = filterCatalog(input, [['alpha', 'a-1'], ['alpha', 'a-2']])
+    assert.deepEqual(shown.groups.map((group) => group.id), ['beta'])
+    assert.equal(shown.auxiliarySlots, slots)
+    assert.equal(shown.auxiliaryAutomatic, automatic)
+  }
+})
+
 test('unknown hidden pairs are ignored', () => {
   const shown = filterCatalog(catalog(), [['nope', 'missing'], ['alpha', 'not-listed']])
   assert.equal(shown.groups.length, 2)
