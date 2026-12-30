@@ -29,13 +29,15 @@
 **固定 tarball 安装（v5.0.1 当前可用）**：在 **插件（Plugins）→ 添加插件** 粘贴固定地址，或使用 CLI：
 
 ```bash
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.1/dsh-model-sync-plugin-5.0.1.tgz
+dsh plugin --profile <profile> add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v5.0.1/dsh-model-sync-plugin-5.0.1.tgz
 ```
+
+> 把 `<profile>` 替换成你的 profile 名（例如 `desktop`）；桌面端优先使用插件页安装。
 
 **npm 注册表（npm 发布 5.0.1 后可安装并可在 DSH 插件详情页一键更新）**：在 DSH 侧边栏打开 **插件（Plugins）→ 添加插件**，输入 `dsh-model-sync-plugin@5.0.1`（发布未满 24 小时时请带版本号，避免 pnpm 最短发布时间策略跳过最新版）；非 desktop profile 可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-model-sync-plugin@5.0.1
+dsh plugin --profile <profile> add dsh-model-sync-plugin@5.0.1
 ```
 
 若 npm 上的 `dsh-model-sync-plugin` 最新版仍是 5.0.0，请先使用上面的固定 tarball。npm 5.0.1 发布后，在 DSH 插件详情页即可一键更新。
@@ -43,7 +45,7 @@ dsh plugin --profile accept add dsh-model-sync-plugin@5.0.1
 **旧 0.2.x 内核（0.2.2-rc.1 ≤ DSH < 0.3.0-0）**：使用 **v3.3.0** 固定安装包，不要安装 4.x / 5.x：
 
 ```bash
-dsh plugin --profile accept add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
+dsh plugin --profile <profile> add https://github.com/chen1pengvincent/dsh-model-sync-plugin/releases/download/v3.3.0/dsh-model-sync-3.3.0.tgz
 ```
 
 从旧包名 `dsh-model-sync` 或旧 tarball 升级：请在 DSH 插件管理中先移除旧条目，再按上方固定 tarball 或 npm 方式安装一次（数据目录、账本和模型配置保留）。
@@ -155,7 +157,7 @@ dsh-model-sync-plugin@5.0.1
 非 desktop 的自建 profile 也可用 CLI：
 
 ```bash
-dsh plugin --profile accept add dsh-model-sync-plugin@5.0.1
+dsh plugin --profile <profile> add dsh-model-sync-plugin@5.0.1
 ```
 
 **从旧版（GitHub tarball 安装的 4.x 及更早版本）升级**：旧安装源不会被宿主自动改成 npm。请在 DSH 插件管理中移除旧的 `dsh-model-sync` 安装，再按上面或方式二安装 `dsh-model-sync-plugin@5.0.1`；数据目录、账本和模型配置保留。之后即可使用插件页一键更新。
